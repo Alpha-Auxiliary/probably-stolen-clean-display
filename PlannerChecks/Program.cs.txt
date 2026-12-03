@@ -1,3 +1,4 @@
+using System.Linq;
 using System;
 using System.Collections.Generic;
 using CleanDisplay;
@@ -28,6 +29,23 @@ class Tests
         var med=new List<Stock>{S("MEDICAL",10,145)};
         var nurse=Planner.Evaluate(med,med,1,14,100,false,"下层","MEDICAL");
         Check(nurse.Matches==1 && nurse.Details.Contains("中层区护士"),"nurse name and faction");
+        var small=S("FOOD",10,100,false); small.Width=2;
+        var big=S("FOOD",80,120,true); big.Width=6;
+        Layout Choose()=>Planner.Search(new List<Stock>{big,small},1,14,100,false,"不限","FOOD",6,1);
+        Check(Choose().Items.SequenceEqual(new[]{small}),"equal buyers take fewer cells");
+        big.Value=350;
+        Check(Choose().Items.SequenceEqual(new[]{big}),"higher tier before footprint");
+        big.Value=40; small.Value=40; big.Width=2;
+        Check(Choose().Items.SequenceEqual(new[]{big}),"same footprint prefers fewer moves");
+        Check(Planner.Chinese("zh-Hans") && !Planner.Chinese("en") && !Planner.Chinese("fr"),"language selection");
+        Check(Planner.DisplayName("name_missing","name_missing","Buyer")=="Buyer","missing translation");
+        Check(Planner.Exclude(true,false) && !Planner.Exclude(false,false) && Planner.Exclude(false,true),"read current theft and contraband flags");
+        Check(Planner.Exclude(false,false,2,false) && !Planner.Exclude(false,false,2,true)
+            && Planner.Exclude(true,false,2,true) && Planner.Exclude(false,true,2,true),"permit does not override theft or a live ban");
+        Check(!Planner.CanSuggestLabel(false,true,true,true) && !Planner.CanSuggestLabel(true,false,true,true)
+            && !Planner.CanSuggestLabel(true,true,false,true) && !Planner.CanSuggestLabel(true,true,true,false)
+            && Planner.CanSuggestLabel(true,true,true,true),"label tool and target gates");
+        Check(Planner.Tier("WATER",1,14,100,"pure")==3 && Planner.Tier("WATER",1,14,100,null)==1,"displayed purity affects water tier at same value");
         var stock=new List<Stock>{material,S("FOOD",10,350,false)};
         var plan=Planner.Search(stock,1,14,100,false,"上层","FOOD",1,1);
         Check(plan.Matches==1 && plan.Moves==2,"swap under capacity");

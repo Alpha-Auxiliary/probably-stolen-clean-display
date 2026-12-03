@@ -10,6 +10,9 @@ namespace CleanDisplay
         public string[] Tags, WaterVotes = Array.Empty<string>();
         public int Rank, Value, Width, Height;
         public bool Displayed;
+        public bool[,] Footprint;
+        public bool Occupies(int x,int y)=>Footprint==null || Footprint[x,y];
+        public int Area=>Footprint==null ? Width*Height : Footprint.Cast<bool>().Count(cell=>cell);
     }
 
     public sealed class Layout
@@ -18,10 +21,24 @@ namespace CleanDisplay
         public int Matches, Partial, Moves, Gap;
         public double Quality;
         public string Details;
+        public readonly List<(string Type,int Tier,string Faction)> Buyers=new List<(string,int,string)>();
+        public int ValueNeeded,DaysNeeded,RankNeeded;
+        public bool Tied;
     }
 
     public static class Planner
     {
+        public static bool Exclude(bool stolen,bool contraband,int restricted=0,bool covered=false)
+            =>stolen || contraband || (restricted>0 && !covered);
+        public static bool CanSuggestLabel(bool hasTool,bool acceptsTarget,bool editable,bool offersPure)
+            =>hasTool && acceptsTarget && editable && offersPure;
+        public static bool Chinese(string locale)=>(locale??"").StartsWith("zh",StringComparison.OrdinalIgnoreCase);
+        public static string DisplayName(string name,string key,string fallback)
+        {
+            if (string.IsNullOrWhiteSpace(name) || name==key || name.Contains("_") || name.Contains("[LocHelper]") ||
+                name.IndexOf("No translation",StringComparison.OrdinalIgnoreCase)>=0) return fallback;
+            return name;
+        }
         public static readonly string[] Types = "FOOD MEDICAL MATERIAL HOUSEHOLD_GOOD SUBSTANCE WEAPON WATER ARMOR TOOL MODULE AMMUNITION".Split(' ');
         // Factions in the individual client factories, in basic / intermediate / advanced order.
         static string Region(string type, int tier)
@@ -30,7 +47,7 @@ namespace CleanDisplay
             return "上层";
         }
 
-        static string BuyerPool(string type,int tier)
+        public static string BuyerPool(string type,int tier)
         {
             string[] tiers;
             switch(type)
@@ -80,7 +97,8 @@ namespace CleanDisplay
                 string faction=Region(p.Key,tier);
                 bool cat=category=="不限" || category==p.Key;
                 bool reg=region=="不限" || faction==region;
-                if(cat && reg) { result.Matches++; result.Quality++; }
+                result.Buyers.Add((p.Key,tier,faction));
+                if(cat && reg) { result.Matches++; result.Quality+=tier; }
                 if(cat && category!="不限" || reg && region!="不限") result.Partial++;
                 string gap="";
                 if(cat && region=="上层" && faction!="上层" && !new[]{"MATERIAL","MODULE","TOOL"}.Contains(p.Key))
@@ -88,6 +106,7 @@ namespace CleanDisplay
                     int missing=Math.Max(0,(p.Key=="HOUSEHOLD_GOOD"?300:350)-value);
                     if(p.Key=="WATER" && water=="pure") missing=0;
                     result.Gap+=missing;
+                    result.ValueNeeded=missing; result.DaysNeeded=Math.Max(0,14-day);
                     gap="；高档还差价值 "+missing+"、天数 "+Math.Max(0,14-day);
                 }
                 lines.Add(p.Key+"  排名值 "+p.Value+" / 当前值 "+value+" / "+tier+"档 / "+faction+" / "+BuyerPool(p.Key,tier)+gap);
@@ -97,12 +116,14 @@ namespace CleanDisplay
                 ranks.TryGetValue(category,out int score);
                 int cutoff=ranked.Take(slots).Select(p=>p.Value).DefaultIfEmpty(0).Last();
                 result.Gap=Math.Max(1,cutoff-score+1);
+                result.RankNeeded=result.Gap;
                 lines.Add(category+" 要稳进入选区，议价值仍差 "+result.Gap);
             }
             if(lines.Count==0) lines.Add("还没有正议价值的主类别入选"); 
             if(category=="MATERIAL" && region=="上层") lines.Add("当前材料买家池三个档位都属于下层");
             if(region=="中层") lines.Add("当前类别买家工厂中未核实中层映射");
-            if(ranked.Count>slots && slots>0 && ranked[slots-1].Value==ranked[slots].Value) lines.Add("截止位并列，按当前枚举顺序估算");
+            result.Tied=ranked.Count>slots && slots>0 && ranked[slots-1].Value==ranked[slots].Value;
+            if(result.Tied) lines.Add("截止位并列，按当前枚举顺序估算");
             result.Details=string.Join("\n",lines);
             return result;
         }
@@ -119,11 +140,11 @@ namespace CleanDisplay
                 for(int y=0;y<=height-item.Height && !placed;y++)
                 for(int x=0;x<=width-item.Width && !placed;x++)
                 {
-                    if(item.Width<=0 || item.Height<=0) return false;
+                    if(item.Width<=0 || item.Height<=0 || item.Area==0) return false;
                     bool ok=true;
-                    for(int j=0;j<item.Height && ok;j++) for(int k=0;k<item.Width;k++) if(!free[x+k,y+j]) {ok=false;break;}
+                    for(int j=0;j<item.Height && ok;j++) for(int k=0;k<item.Width;k++) if(item.Occupies(k,j) && !free[x+k,y+j]) {ok=false;break;}
                     if(!ok) continue;
-                    for(int j=0;j<item.Height;j++) for(int k=0;k<item.Width;k++) free[x+k,y+j]=false;
+                    for(int j=0;j<item.Height;j++) for(int k=0;k<item.Width;k++) if(item.Occupies(k,j)) free[x+k,y+j]=false;
                     placed=true;
                 }
                 if(!placed) return false;
@@ -137,7 +158,7 @@ namespace CleanDisplay
             Layout Eval(List<Stock> a)=>Evaluate(a,original,slots,day,appeal,intro,region,category);
             var best=Eval(original);
             IEnumerable<Layout> Order(IEnumerable<Layout> rows)=>rows.OrderByDescending(r=>r.Matches).ThenByDescending(r=>r.Quality)
-                .ThenByDescending(r=>r.Partial).ThenBy(r=>r.Gap).ThenBy(r=>r.Moves);
+                .ThenByDescending(r=>r.Partial).ThenBy(r=>r.Gap).ThenBy(r=>r.Items.Sum(i=>i.Area)).ThenBy(r=>r.Moves);
             var beam=new List<Layout>{best};
             var seen=new HashSet<string>{string.Join(",",original.Select(x=>stock.IndexOf(x)))};
             int budget=1800;
