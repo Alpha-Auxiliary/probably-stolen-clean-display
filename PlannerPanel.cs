@@ -9,10 +9,7 @@ namespace CleanDisplay
     {
         GameObject owner;
         GameObject button;
-        bool open;
         int region, category;
-        string report="选择目标后计算。开门后的结果仅供下次开门参考。";
-        Vector2 scroll;
         readonly string[] regions={"不限","上层","下层"};
         readonly string[] categories={"不限","FOOD","WATER","MEDICAL","HOUSEHOLD_GOOD","SUBSTANCE","MATERIAL","TOOL","MODULE","WEAPON","ARMOR","AMMUNITION"};
         readonly string[] labels={"不限","食物","水","医疗品","日用品","烟酒类","材料","工具","模组","武器","护甲","弹药"};
@@ -23,7 +20,7 @@ namespace CleanDisplay
             var current=manager==null ? null : manager.panel;
             if(current==null || !current.activeInHierarchy)
             {
-                if(button!=null || open) Detach();
+                if(button!=null || section!=null) Detach();
                 return;
             }
             if(owner==current && button!=null) return;
@@ -85,14 +82,140 @@ namespace CleanDisplay
             // A full panel has no safe interior slot. Place the tab immediately below its edge.
             rect.anchoredPosition=new Vector2(4,-area.height-2);
         }
+        RectTransform section;
+        TMPro.TextMeshProUGUI hostText, result, factionFilter, categoryFilter;
+        bool inline;
+        readonly List<TMPro.TextMeshProUGUI> hidden = new List<TMPro.TextMeshProUGUI>();
+        readonly List<int> limits = new List<int>();
+
+        RectTransform Child(Transform parent,string name)
+        {
+            var rect=(RectTransform)new GameObject(name,typeof(RectTransform)).transform;
+            rect.SetParent(parent,false);
+            return rect;
+        }
+        static void Stretch(RectTransform rect)
+        {
+            rect.anchorMin=Vector2.zero; rect.anchorMax=Vector2.one;
+            rect.offsetMin=rect.offsetMax=Vector2.zero;
+        }
+        TMPro.TextMeshProUGUI Label(RectTransform rect,string value)
+        {
+            var label=rect.gameObject.AddComponent<TMPro.TextMeshProUGUI>();
+            label.font=hostText.font;
+            label.fontSize=hostText.fontSize;
+            label.color=hostText.color;
+            label.raycastTarget=false;
+            label.richText=false;
+            label.text=value;
+            return label;
+        }
+        TMPro.TextMeshProUGUI ActionRow(RectTransform parent,string value,UnityEngine.Events.UnityAction action)
+        {
+            var rect=Child(parent,value);
+            rect.gameObject.AddComponent<UnityEngine.UI.LayoutElement>().preferredHeight=Mathf.Max(24,hostText.fontSize*1.8f);
+            var image=rect.gameObject.AddComponent<UnityEngine.UI.Image>();
+            image.color=new Color(.18f,.23f,.28f,1f);
+            var control=rect.gameObject.AddComponent<UnityEngine.UI.Button>();
+            control.targetGraphic=image;
+            control.navigation=new UnityEngine.UI.Navigation {mode=UnityEngine.UI.Navigation.Mode.None};
+            control.onClick.AddListener(action);
+            var caption=Child(rect,"Label");
+            Stretch(caption);
+            var label=Label(caption,value);
+            label.alignment=TMPro.TextAlignmentOptions.Center;
+            return label;
+        }
+        void SetFilters()
+        {
+            factionFilter.text="买家阵营："+regions[region]+"  ›";
+            categoryFilter.text="商品类别："+labels[category]+"  ›";
+            result.text="点击筛选项可切换选项。选定后读取当前库存。";
+        }
         void TogglePlanner()
         {
-            open=!open;
-            report="选择目标后计算；移动货物后请重新计算。";
+            if(section!=null) { CloseSection(); return; }
+            var manager=ClienteleUIManager.Instance;
+            if(manager==null || manager.panel!=owner) return;
+            hostText=manager.normalCustomerTMP;
+            if(hostText==null || !hostText.transform.IsChildOf(owner.transform)) return;
+            var scroll=hostText.GetComponentInParent<UnityEngine.UI.ScrollRect>();
+            if(scroll!=null && !scroll.transform.IsChildOf(owner.transform)) scroll=null;
+            var content=scroll==null ? null : scroll.content;
+            var group=content==null ? null : content.GetComponent<UnityEngine.UI.VerticalLayoutGroup>();
+            var fitter=content==null ? null : content.GetComponent<UnityEngine.UI.ContentSizeFitter>();
+            inline=group!=null && group.isActiveAndEnabled && group.childControlHeight && fitter!=null &&
+                fitter.isActiveAndEnabled && fitter.verticalFit==UnityEngine.UI.ContentSizeFitter.FitMode.PreferredSize;
+            RectTransform body;
+            if(inline)
+            {
+                section=Child(content,"CleanDisplay.Inline");
+                body=section;
+            }
+            else
+            {
+                // Use the native information viewport as an internal tab. Preserve its original scroll position.
+                var viewport=scroll==null ? null : scroll.viewport;
+                bool useViewport=viewport!=null && viewport!=content && content!=null && content.IsChildOf(viewport) &&
+                    !viewport.GetComponentsInChildren<UnityEngine.UI.Selectable>().Any();
+                RectTransform slot=useViewport ? viewport : hostText.rectTransform;
+                section=Child(slot,"CleanDisplay.PlannerTab");
+                section.gameObject.AddComponent<UnityEngine.UI.LayoutElement>().ignoreLayout=true;
+                Stretch(section);
+                section.gameObject.AddComponent<UnityEngine.UI.RectMask2D>();
+                foreach(var label in slot.GetComponentsInChildren<TMPro.TextMeshProUGUI>())
+                {
+                    hidden.Add(label);
+                    limits.Add(label.maxVisibleCharacters);
+                    label.maxVisibleCharacters=0;
+                }
+                var surface=section.gameObject.AddComponent<UnityEngine.UI.Image>();
+                surface.color=Color.clear;
+                var scroller=section.gameObject.AddComponent<UnityEngine.UI.ScrollRect>();
+                scroller.horizontal=false;
+                scroller.movementType=UnityEngine.UI.ScrollRect.MovementType.Clamped;
+                scroller.scrollSensitivity=24;
+                body=Child(section,"Content");
+                body.anchorMin=new Vector2(0,1); body.anchorMax=Vector2.one;
+                body.pivot=new Vector2(.5f,1); body.sizeDelta=Vector2.zero;
+                body.anchoredPosition=Vector2.zero;
+                scroller.viewport=section; scroller.content=body;
+                body.gameObject.AddComponent<UnityEngine.UI.ContentSizeFitter>().verticalFit=UnityEngine.UI.ContentSizeFitter.FitMode.PreferredSize;
+            }
+            var layout=body.gameObject.AddComponent<UnityEngine.UI.VerticalLayoutGroup>();
+            layout.childControlWidth=layout.childControlHeight=true;
+            layout.childForceExpandHeight=false; layout.spacing=3;
+            layout.padding=new RectOffset(4,4,4,4);
+            ActionRow(body,inline?"收起陈列规划":"返回顾客群体",CloseSection);
+            factionFilter=ActionRow(body,"买家阵营",()=>{region=(region+1)%regions.Length; SetFilters();});
+            categoryFilter=ActionRow(body,"商品类别",()=>{category=(category+1)%categories.Length; SetFilters();});
+            ActionRow(body,"读取当前库存并计算",()=>{
+                try { result.text=Plan(); } catch(Exception ex){ result.text="无法读取当前库存："+ex.Message; }
+            });
+            result=Label(Child(body,"Result"),"");
+            SetFilters();
+            if(inline)
+            {
+                UnityEngine.UI.LayoutRebuilder.ForceRebuildLayoutImmediate(content);
+                scroll.verticalNormalizedPosition=0;
+            }
         }
+        void CloseSection()
+        {
+            if(section!=null)
+            {
+                section.gameObject.SetActive(false);
+                UnityEngine.Object.Destroy(section.gameObject);
+                section=null;
+            }
+            for(int i=0;i<hidden.Count;i++)
+                if(hidden[i]!=null) hidden[i].maxVisibleCharacters=limits[i];
+            hidden.Clear(); limits.Clear();
+        }
+
         public void Detach()
         {
-            open=false;
+            CloseSection();
             if(button!=null)
             {
                 button.GetComponent<UnityEngine.UI.Button>().onClick.RemoveListener(TogglePlanner);
@@ -104,26 +227,6 @@ namespace CleanDisplay
         }
 
         void OnDestroy()=>Detach();
-        void OnGUI()
-        {
-            if(!open || owner==null || !owner.activeInHierarchy) return;
-            GUILayout.BeginArea(new Rect(12,12,Math.Min(560,Screen.width-24),Math.Min(510,Screen.height-24)),GUI.skin.box);
-            GUILayout.Label("开门前 · 展示柜陈列规划");
-            GUILayout.Label("买家阵营");
-            int r=GUILayout.SelectionGrid(region,regions,3);
-            int c=GUILayout.SelectionGrid(category,labels,5);
-            if(r!=region || c!=category) report="目标已改变，请重新计算。";
-            region=r;category=c;
-            if(GUILayout.Button("读取当前库存并计算"))
-            {
-                try {report=Plan();} catch(Exception ex){report="本次无法读取完整库存："+ex.Message;}
-            }
-            scroll=GUILayout.BeginScrollView(scroll);
-            GUILayout.Label(report);
-            GUILayout.EndScrollView();
-            if(GUILayout.Button("关闭")) open=false;
-            GUILayout.EndArea();
-        }
         string Plan()
         {
             var entry=EmporiumEntry.Instance;
