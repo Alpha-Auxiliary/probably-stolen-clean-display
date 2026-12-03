@@ -47,6 +47,28 @@ class Tests
             && Planner.CanSuggestLabel(true,true,true,true),"label tool and target gates");
         Check(Planner.Tier("WATER",1,14,100,"pure")==3 && Planner.Tier("WATER",1,14,100,null)==1,"displayed purity affects water tier at same value");
         Check(Planner.StackColumns(180,14) && !Planner.StackColumns(512,14) && Planner.StackColumns(512,28),"narrow panels and large fonts stack columns");
+        var children=new Dictionary<string,string[]> {{"box",new[]{"inner","foreign"}},{"inner",new[]{"maker","box"}},{"foreign",new[]{"other maker"}}};
+        IEnumerable<string> Tools()=>Planner.AccessibleTools(new[]{"box"},n=>n!="foreign",
+            children.ContainsKey,n=>children[n],n=>n.EndsWith("maker"));
+        Check(Tools().SequenceEqual(new[]{"maker"}),"nested tool found once; foreign toolbox skipped");
+        children["inner"]=Array.Empty<string>();
+        Check(!Tools().Any(),"removed tool is absent on refresh");
+        var pinned=S("FOOD",2,2);pinned.Positions=new Lazy<List<int[]>>(()=>new List<int[]>{new[]{1}});
+        var lamp=S("FOOD",2,2,false);lamp.Width=2;
+        lamp.Positions=new Lazy<List<int[]>>(()=>new List<int[]>{new[]{0,1},new[]{1,2}});
+        Check(!Planner.Fits(new List<Stock>{pinned,lamp},3,1,null),"two free separated cells cannot fit a two-cell item");
+        Check(Planner.Fits(new List<Stock>{lamp},3,1,null),"planned removal releases the required cells");
+        var rotated=S("TOOL",2,2,false);rotated.Width=2;
+        rotated.Positions=new Lazy<List<int[]>>(()=>new List<int[]>{new[]{0,2}});
+        Check(Planner.Fits(new List<Stock>{pinned,rotated},2,2,null),"native approved vertical candidate fits");
+        var hole=S("MODULE",2,2,false);
+        hole.Positions=new Lazy<List<int[]>>(()=>new List<int[]>{new[]{0,2,3}});
+        Check(Planner.Fits(new List<Stock>{pinned,hole},2,2,null),"irregular shape leaves occupied hole intact");
+        lamp.Name="暗灯";lamp.Origin="后舱";
+        var second=S("FOOD",2,2,false); second.Name=lamp.Name;second.Origin="柜子";
+        var lines=Planner.Moves(new[]{lamp,lamp,second},true,true).ToArray();
+        Check(lines.Length==2 && lines[0].Contains("两件") && lines[1].Contains("柜子"),"action counts grouped by source and name");
+        Check(!Planner.Moves(Array.Empty<Stock>(),true,true).Any(),"no example moves without goods");
         var factions=new HashSet<string>{"上层","下层"};
         var goods=new HashSet<string>{"FOOD","MEDICAL"};
         var selectionStock=new List<Stock>{S("FOOD",20,350),S("MEDICAL",40,145)};

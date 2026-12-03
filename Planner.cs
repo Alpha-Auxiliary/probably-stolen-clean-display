@@ -9,7 +9,8 @@ namespace CleanDisplay
         public string Name, Origin;
         public string[] Tags, WaterVotes = Array.Empty<string>();
         public int Rank, Value, Width, Height;
-        public bool Displayed;
+        public bool Displayed, FixedInCase;
+        public Lazy<List<int[]>> Positions;
         public bool[,] Footprint;
         public bool Occupies(int x,int y)=>Footprint==null || Footprint[x,y];
         public int Area=>Footprint==null ? Width*Height : Footprint.Cast<bool>().Count(cell=>cell);
@@ -140,28 +141,67 @@ namespace CleanDisplay
             return result;
         }
 
-        // Conservative first-fit with current bounding rectangles and the live cabinet mask.
-        // Rules specific to item state and any necessary rearrangement still need player confirmation.
-        static bool Fits(List<Stock> items,int width,int height,bool[,] cells)
+        public static IEnumerable<T> AccessibleTools<T>(IEnumerable<T> roots, Func<T,bool> owned,
+            Func<T,bool> box,Func<T,IEnumerable<T>> unlocked,Func<T,bool> machine) where T:class
         {
-            var free=cells==null ? new bool[width,height] : (bool[,])cells.Clone();
-            if(cells==null) for(int x=0;x<width;x++) for(int y=0;y<height;y++) free[x,y]=true;
-            foreach(var item in items.OrderByDescending(i=>i.Width*i.Height))
+            var seen=new HashSet<T>();
+            var stack=new Stack<T>(roots);
+            while(stack.Count>0)
             {
-                bool placed=false;
-                for(int y=0;y<=height-item.Height && !placed;y++)
-                for(int x=0;x<=width-item.Width && !placed;x++)
-                {
-                    if(item.Width<=0 || item.Height<=0 || item.Area==0) return false;
-                    bool ok=true;
-                    for(int j=0;j<item.Height && ok;j++) for(int k=0;k<item.Width;k++) if(item.Occupies(k,j) && !free[x+k,y+j]) {ok=false;break;}
-                    if(!ok) continue;
-                    for(int j=0;j<item.Height;j++) for(int k=0;k<item.Width;k++) if(item.Occupies(k,j)) free[x+k,y+j]=false;
-                    placed=true;
-                }
-                if(!placed) return false;
+                var item=stack.Pop();
+                if(item==null || !seen.Add(item) || !owned(item)) continue;
+                if(machine(item)) yield return item;
+                if(box(item)) foreach(var child in unlocked(item)) stack.Push(child);
             }
-            return true;
+        }
+
+        public static IEnumerable<string> Moves(IEnumerable<Stock> items,bool add,bool chinese)
+        {
+            foreach(var group in items.GroupBy(i=>(i.Origin,i.Name)))
+            {
+                int count=group.Count();
+                string number=count==2?"两":count==1?"一":count.ToString();
+                string name=group.Key.Name;
+                if(chinese) yield return add?"请从"+group.Key.Origin+"里拿出"+number+"件「"+name+"」，放进展示柜。":"请从展示柜里取出"+number+"件「"+name+"」。";
+                else yield return add?"Move "+count+" × "+name+" from "+group.Key.Origin+" into the display case.":"Remove "+count+" × "+name+" from the display case.";
+            }
+        }
+
+        public static bool Fits(List<Stock> items,int width,int height,bool[,] cells)
+        {
+            var free=cells==null?new bool[width,height]:(bool[,])cells.Clone();
+            if(cells==null) for(int y=0;y<height;y++) for(int x=0;x<width;x++) free[x,y]=true;
+            IEnumerable<int[]> Positions(Stock item)
+            {
+                if(item.Positions!=null){
+                    foreach(var slot in item.Positions.Value) yield return slot;
+                    yield break;
+                }
+                if(item.Width<=0 || item.Height<=0) yield break;
+                for(int y=0;y+item.Height<=height;y++) for(int x=0;x+item.Width<=width;x++)
+                {
+                    var points=new List<int>();
+                    for(int j=0;j<item.Height;j++) for(int k=0;k<item.Width;k++)
+                        if(item.Occupies(k,j)) points.Add((y+j)*width+x+k);
+                    if(points.Count>0) yield return points.ToArray();
+                }
+            }
+            var ordered=items.OrderByDescending(i=>i.Displayed).ThenByDescending(i=>i.Area).ToList();
+            int budget=4096;
+            bool Place(int index)
+            {
+                if(index==ordered.Count) return true;
+                foreach(var points in Positions(ordered[index]))
+                {
+                    if(--budget<0) break;
+                    if(points.Length==0 || points.Any(n=>n<0 || n>=width*height || !free[n%width,n/width])) continue;
+                    foreach(int n in points) free[n%width,n/width]=false;
+                    if(Place(index+1)) return true;
+                    foreach(int n in points) free[n%width,n/width]=true;
+                }
+                return false;
+            }
+            return Place(0);
         }
 
         public static Layout Search(List<Stock> stock,int slots,int day,int appeal,bool intro,string region,string category,int width,int height,bool[,] cells=null)
@@ -184,10 +224,11 @@ namespace CleanDisplay
                 foreach(var item in stock)
                 {
                     if(budget==0) break;
+                    if(item.FixedInCase) continue;
                     var list=new List<Stock>(state.Items);
                     if(!list.Remove(item))
                     {
-                        if(item.Width<=0 || item.Height<=0 || item.Width>width || item.Height>height) continue;
+                        if(item.Width<=0 || item.Height<=0) continue;
                         list.Add(item);
                         if (!Fits(list,width,height,cells)) continue;
                     }

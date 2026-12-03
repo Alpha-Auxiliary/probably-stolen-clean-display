@@ -3,7 +3,7 @@
   <ID>alpha_clean_display</ID>
   <Name>Clean Display</Name>
   <Author>alpha</Author>
-  <ModVersion>0.3.0</ModVersion>
+  <ModVersion>0.3.1</ModVersion>
   <Description>开门前按地区与商品类别规划展示柜陈列。</Description>
   <GameVersions>
     <Version>1.0.0</Version>
