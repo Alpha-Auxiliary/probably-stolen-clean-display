@@ -6,7 +6,8 @@ namespace CleanDisplay
 {
     public sealed class Stock
     {
-        public string Name, Origin;
+        public string Name, Origin, Id, LampTarget;
+        public bool Certificate;
         public string[] Tags, WaterVotes = Array.Empty<string>();
         public int Rank, Value, Width, Height;
         public bool Displayed, FixedInCase;
@@ -20,6 +21,8 @@ namespace CleanDisplay
     {
         public List<Stock> Items;
         public int Coverage;
+        public readonly HashSet<string> People=new HashSet<string>();
+        public readonly List<(Stock Lamp,string Target)> LampChanges=new List<(Stock,string)>();
         public readonly HashSet<string> CoveredRegions=new HashSet<string>(), CoveredCategories=new HashSet<string>();
         public int Matches, Partial, Moves, Gap;
         public double Quality;
@@ -207,10 +210,15 @@ namespace CleanDisplay
         public static Layout Search(List<Stock> stock,int slots,int day,int appeal,bool intro,string region,string category,int width,int height,bool[,] cells=null)
             =>Search(stock,slots,day,appeal,intro,Selection(region),Selection(category),width,height,cells);
 
-        public static Layout Search(List<Stock> stock,int slots,int day,int appeal,bool intro,HashSet<string> regions,HashSet<string> categories,int width,int height,bool[,] cells=null)
+        public static Layout Search(List<Stock> stock,int slots,int day,int appeal,bool intro,HashSet<string> regions,HashSet<string> categories,int width,int height,bool[,] cells=null,Action<Layout> score=null)
         {
             var original=stock.Where(s=>s.Displayed).ToList();
-            Layout Eval(List<Stock> a)=>Evaluate(a,original,slots,day,appeal,intro,regions,categories);
+            Layout Eval(List<Stock> a)
+            {
+                var layout=Evaluate(a,original,slots,day,appeal,intro,regions,categories);
+                score?.Invoke(layout);
+                return layout;
+            }
             var best=Eval(original);
             IEnumerable<Layout> Order(IEnumerable<Layout> rows)=>rows.OrderByDescending(r=>r.Coverage).ThenByDescending(r=>r.Matches).ThenByDescending(r=>r.Quality)
                 .ThenByDescending(r=>r.Partial).ThenBy(r=>r.Gap).ThenBy(r=>r.Items.Sum(i=>i.Area)).ThenBy(r=>r.Moves);
@@ -241,7 +249,7 @@ namespace CleanDisplay
                 beam=Order(next).Take(12).ToList();
                 best=Order(new[]{best,beam[0]}).First();
             }
-            return best;
+            return score!=null && best.Coverage==0 ? Eval(original) : best;
         }
     }
 }

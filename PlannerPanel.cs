@@ -18,16 +18,15 @@ namespace CleanDisplay
     public sealed class PlannerPanel : MonoBehaviour
     {
         GameObject owner;
-        readonly HashSet<string> selectedRegions=new HashSet<string>(), selectedCategories=new HashSet<string>();
-        readonly string[] regions={"不限","上层","下层"};
-        readonly string[] categories={"不限","FOOD","WATER","MEDICAL","HOUSEHOLD_GOOD","SUBSTANCE","MATERIAL","TOOL","MODULE","WEAPON","ARMOR","AMMUNITION"};
-        readonly string[] labels={"不限","食物","水","医疗品","日用品","烟酒类","材料","工具","模组","武器","护甲","弹药"};
-
+        readonly HashSet<string> selectedPeople=new HashSet<string>();
         string locale;
         string T(string chinese,string english)=>Planner.Chinese(locale)?chinese:english;
-        string Faction(string id)=>id=="上层"?T("上层","Upper level"):id=="下层"?T("下层","Lower level"):T("不限","Any");
-        readonly string[] english={"Any","Food","Water","Medical supplies","Household goods","Alcohol and tobacco","Materials","Tools","Modules","Weapons","Armor","Ammunition"};
-        string Category(int index)=>index==0?Faction("不限"):Planner.DisplayName(TypeHelper.GetTypeDisplayName(categories[index]),categories[index],T(labels[index],english[index]));
+        string Person(Visitor visitor)
+        {
+            string note=T(visitor.ChineseNote,visitor.EnglishNote);
+            string name=Planner.DisplayName(LocHelper.GetLocalizedClientName(visitor.NameKey),visitor.NameKey,"");
+            return name.Length==0?note:name+" · "+note;
+        }
         RectTransform section;
         TMPro.TextMeshProUGUI hostText,result;
         readonly List<Action> restore=new List<Action>();
@@ -181,13 +180,16 @@ namespace CleanDisplay
                 Label(Child(column,"Heading"),name);
                 return column;
             }
-            var factions=Column(T("买家阵营","Buyer faction"),1);
-            var goods=Column(T("商品类别","Goods"),1.25f);
+            var people=Column(T("想邀请谁？","Who would you like to invite?"),2);
             var suggestions=Column(T("摆放建议","Suggestions"),2);
-            foreach(var id in regions.Skip(1)) Checkbox(factions,selectedRegions,id,Faction(id));
-            for(int i=1;i<categories.Length;i++) Checkbox(goods,selectedCategories,categories[i],Category(i));
+            foreach(var group in Visitor.All.GroupBy(v=>v.Tier>0?0:v.Route=="black_lamp"?1:2))
+            {
+                string groupTitle=group.Key==0?T("来看商品","Merchandise buyers"):group.Key==1?T("暗灯来客","Dark lamp visitors"):T("应邀来访","Special invitations");
+                Label(Child(people,"Group"),groupTitle);
+                foreach(var visitor in group) Checkbox(people,selectedPeople,visitor.Id,Person(visitor));
+            }
             ActionRow(suggestions,T("查看建议","Check stock"),Refresh);
-            result=Label(Child(suggestions,"Advice"),T("可多选。不勾选表示不限。","Select any options. Leave a group empty for any."));
+            result=Label(Child(suggestions,"Advice"),T("请勾选想邀请的人，可以多选。","Select one or more people to invite."));
             UnityEngine.UI.LayoutRebuilder.ForceRebuildLayoutImmediate(body);
             scroll.verticalNormalizedPosition=1;
         }
@@ -266,6 +268,7 @@ namespace CleanDisplay
         }
         string Plan()
         {
+            if(selectedPeople.Count==0) return T("请先勾选想邀请的人。","Select someone to invite first.");
             var entry=EmporiumEntry.Instance;
             var grid=entry.showcaseElement;
             var shape=grid.inventoryShape;
@@ -342,7 +345,8 @@ namespace CleanDisplay
                         for(int y=0;y<size.globalHeight;y++) for(int x=0;x<size.globalWidth;x++)
                             mask[x,y]=size.Intersects(size.minX+x,size.minY+y);
                     }
-                    stock.Add(new Stock{Name=Planner.DisplayName(item.GetDisplayName(true),item.identifier,T("未命名商品","unnamed item")),Footprint=mask,
+                    stock.Add(new Stock{Id=item.identifier,Certificate=AppraisalRankHelper.IsCertificate(item),
+                        LampTarget=item.identifier=="black_lamp"?BlackLampHelper.GetTarget(item):null,Name=Planner.DisplayName(item.GetDisplayName(true),item.identifier,T("未命名商品","unnamed item")),Footprint=mask,
                         Origin=source,FixedInCase=fixedInCase,Positions=new Lazy<List<int[]>>(()=>CabinetPositions(grid,item,displayed,width,height,original)),Tags=tags,WaterVotes=water.Select(w=>w==WaterFeatureHelper.PURE_WATER_DISPLAY?"pure":w==WaterFeatureHelper.HIGH_QUALITY_WATER_DISPLAY?"fine":w).ToArray(),
                         Rank=(int)item.GetNegociatedValue(),Value=(int)item.GetCurrentValue(false,true,true,false,0),
                         Width=size?.globalWidth??0,Height=size?.globalHeight??0,Displayed=displayed});
@@ -350,34 +354,68 @@ namespace CleanDisplay
             }
             Read(grid,true);Read(entry.backInvinvElement,false);
             var store=PlayerStore.Instance;
-            var result=Planner.Search(stock,store.GetShowcaseTypeVisitorCount(),StoreStation.Instance.dayCounter,store.GetCurrentStoreAttractiveness(),!store.skipIntro,selectedRegions,selectedCategories,width,height,cells);
+            int day=StoreStation.Instance.dayCounter;
+            var state=new InvitationState{BlackMarket=StoreReputation.GetBMReputation()};
+            var reasons=new Dictionary<string,string>();
+            void Block(Visitor visitor,string reason){state.Blocked.Add(visitor.Id);reasons[visitor.Id]=reason;}
+            var picked=Visitor.All.Where(v=>selectedPeople.Contains(v.Id)).ToArray();
+            var waterSchedule=new[]{"honestBadWaterSeller","waterCompany","waterSellerScav","honestBadWaterSeller","waterHishonestSellerScav","waterCompany","waterSellerScav"};
+            foreach(var v in picked)
+            {
+                if(v.Route=="luxury" && (!StoreReputation.IsPerkUnlocked("UL_DISCERNING_TASTE") || !store.skipIntro && day<14 ||
+                    ShowcaseHelper.GetDiscerningShopperCooldownLeft()>1 || StoreReputationPerk.GetDiscerningTasteChance()<=0))
+                    Block(v,T("先解锁挑选奢侈品的声望特长，并等到可以再次招待这位客人。","Unlock the luxury shopping perk and wait until this visitor is available."));
+                if(v.Route=="sign_water" && v.Id!=(NetworkUpgrade.IsWaterTraderUnlocked()?waterSchedule[(day%7+7)%7]:"honestBadWaterSeller"))
+                    Block(v,T("今天的饮水灯牌会招来另一位供货人。","The water sign invites a different supplier today."));
+                if((v.Id.StartsWith("thiefGeneric") && state.BlackMarket<=0) ||
+                    (v.Id.StartsWith("scavGeneric") && StoreReputation.GetLLReputation()<=-25))
+                    Block(v,T("目前的声望不足以招来这位供货人。","Your current reputation does not attract this supplier."));
+                if(v.Route.StartsWith("permit_gun_") && ShowcaseHelper.GetGunBuyerChance(v.Route.Last()-'1')<=0 ||
+                    v.Route=="certificate" && AppraisalRankHelper.GetAttractionChance()<=0)
+                    Block(v,T("目前即使展示证件，这位客人也不会应邀。","This visitor cannot respond to the certificate at present."));
+            }
+            var result=VisitorPlanner.Plan(stock,selectedPeople,state,store.GetShowcaseTypeVisitorCount(),day,
+                store.GetCurrentStoreAttractiveness(),!store.skipIntro,width,height,cells);
             var before=stock.Where(s=>s.Displayed).ToList();
             var add=result.Items.Except(before).ToList();
             var remove=before.Except(result.Items).ToList();
             var advice=new List<string>(unsafeDisplay);
             advice.AddRange(Planner.Moves(remove,false,Planner.Chinese(locale)));
             advice.AddRange(Planner.Moves(add,true,Planner.Chinese(locale)));
-            if(result.Moves==0 && unsafeDisplay.Count==0) advice.Add(T("无需调整当前陈列。","Keep the current display."));
+            if(result.Moves==0 && unsafeDisplay.Count==0 && result.Coverage>0) advice.Add(T("无需调整当前陈列。","Keep the current display."));
             int total=cells.Cast<bool>().Count(cell=>cell);
             int used=result.Items.Sum(item=>item.Area);
             advice.Add(T("按建议摆放后占用"+used+"格，还剩"+(total-used)+"格。","This arrangement uses "+used+" cells and leaves "+(total-used)+" free."));
-            if(selectedCategories.Any(id=>!result.CoveredCategories.Contains(id)) && stock.Any(s=>!s.Displayed && s.Tags.Any(selectedCategories.Contains)) && !stock.Where(s=>!s.Displayed && s.Tags.Any(selectedCategories.Contains)).Any(s=>Planner.Fits(new List<Stock>{s},width,height,cells)))
-                advice.Add(T("后舱有选中的商品，但柜里没有能放下它们的格位。","The selected goods in storage do not fit the available case layout."));
-            if(result.Matches==0) advice.Add(T("这次没有找到能吸引目标买家的摆法。","No arrangement checked would attract your chosen buyers."));
-            foreach(var id in regions.Where(id=>selectedRegions.Contains(id) && !result.CoveredRegions.Contains(id)))
-                advice.Add(T("这套摆法还没吸引到"+Faction(id)+"买家。","This display does not yet attract "+Faction(id)+" buyers."));
-            for(int i=1;i<categories.Length;i++)
-                if(selectedCategories.Contains(categories[i]) && !result.CoveredCategories.Contains(categories[i]))
-                    advice.Add(T("还没吸引到想买"+Category(i)+"的目标买家。","No matching buyer for "+Category(i)+" yet."));
-            if(store.GetCurrentStoreAttractiveness()<100) advice.Add(T("先提高店铺吸引力，还差","Raise shop appeal by ")+(100-store.GetCurrentStoreAttractiveness())+T("点。"," points."));
-            else if(!store.skipIntro && StoreStation.Instance.dayCounter==1) advice.Add(T("等序章第一天结束后再试。","Try again after the first day of the introduction."));
-            else if(store.GetShowcaseTypeVisitorCount()==0) advice.Add(T("先增加展示柜的招客名额。","Unlock a showcase visitor slot first."));
-            if(result.RankNeeded>0) advice.Add(T("增加这类商品的议价价值，还差约","Add goods of this kind worth about ")+result.RankNeeded+T("信用点才更有把握争到名额。"," more credits in negotiations to secure a slot."));
-            if(selectedCategories.Count==1 && result.ValueNeeded>0) advice.Add(T("想吸引上层买家，这类货的陈列价值还差","To attract upper-level buyers, raise the displayed value of these goods by ")+result.ValueNeeded+T("信用点。"," credits."));
-            if(result.DaysNeeded>0) advice.Add(T("等到第14天再试，上层买家届时才会考虑这类陈列。","Try again on day 14, when upper-level buyers can respond to this display."));
-            if(selectedRegions.SetEquals(new[]{"上层"}) && selectedCategories.Overlaps(new[]{"MATERIAL","TOOL","MODULE"})) advice.Add(T("换一种商品。这类商品吸引的买家都来自下层。","Choose different goods. These goods attract lower-level buyers."));
-            if(result.Tied) advice.Add(T("最后一个名额有几个类别并列，实际来客可能不同。","Several kinds of goods are tied for the last slot. The buyer may differ."));
-            if(selectedCategories.Contains("WATER"))
+            foreach(var change in result.LampChanges)
+            {
+                string who=Person(picked.First(v=>v.Id==change.Target));
+                advice.Add(T("把一盏「"+change.Lamp.Name+"」的邀请对象切换为："+who+"。","Set one "+change.Lamp.Name+" to invite "+who+"."));
+            }
+            foreach(var v in picked)
+            {
+                string who=Person(v);
+                if(result.People.Contains(v.Id)) advice.Add(T("可能来访："+who+"。","Possible visitor: "+who+"."));
+                else if(reasons.TryGetValue(v.Id,out var reason)) advice.Add(who+" — "+reason);
+                else if(v.Route=="black_lamp") advice.Add(who+" — "+T("这套摆法没有可用于邀请此人的暗灯。","No available lamp in this arrangement can invite this person."));
+                else if(v.Route=="luxury" && !stock.Any(s=>s.Tags.Contains("LUXURY_ITEM")))
+                    advice.Add(who+" — "+T("先准备一件可以安全展示的奢侈品。","Find a luxury item you can safely display."));
+                else if(v.Route=="certificate" && !stock.Any(s=>s.Certificate))
+                    advice.Add(who+" — "+T("请先准备鉴定证书。","Get an appraisal certificate first."));
+                else advice.Add(who+" — "+T("用当前库存和格位，暂未找到能兼顾此人的摆法。","No arrangement found for this person with the current stock and space."));
+            }
+            if(result.People.Count>result.Coverage)
+                advice.Add(T("这些人共用部分名额，一次开门最多能兼顾其中"+result.Coverage+"位。","Some visitors share a slot. At most "+result.Coverage+" of these people can respond together."));
+            if(picked.Any(v=>v.Route.StartsWith("sign_") && result.People.Contains(v.Id)))
+                advice.Add(T("灯牌能招来对应的供货人；如果这次开门的人选已经定下，换摆法后要等下次再看。","Signs invite suppliers. If this opening’s supplier has already been picked, check again next time."));
+            if(picked.Any(v=>v.Tier>0 && !result.People.Contains(v.Id)))
+            {
+                if(store.GetCurrentStoreAttractiveness()<100) advice.Add(T("先把店铺吸引力提高到100。","Raise shop appeal to 100 first."));
+                else if(!store.skipIntro && day==1 || store.GetShowcaseTypeVisitorCount()==0)
+                    advice.Add(T("当前没有商品展示来客名额。","No merchandise visitor slot is available right now."));
+                else if(day<14 && picked.Any(v=>v.Tier==3)) advice.Add(T("高档商品买家从第14天起才可能来访。","Top-tier merchandise buyers can visit from day 14."));
+            }
+            if(result.Tied) advice.Add(T("几类商品争最后一个名额，实际来客可能不同。","Several goods tie for the last slot, so the visitor may differ."));
+            if(picked.Any(v=>v.Id=="waterStockpiler" && !result.People.Contains(v.Id)) && day>=14)
             {
                 var pair=(from water in waters from tool in machines where tool.Key.MayTarget(water) && tool.Key.CanTarget(water) select new {water,location=tool.Value}).FirstOrDefault();
                 var target=pair?.water;
