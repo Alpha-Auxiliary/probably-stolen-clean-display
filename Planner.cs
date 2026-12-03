@@ -18,6 +18,8 @@ namespace CleanDisplay
     public sealed class Layout
     {
         public List<Stock> Items;
+        public int Coverage;
+        public readonly HashSet<string> CoveredRegions=new HashSet<string>(), CoveredCategories=new HashSet<string>();
         public int Matches, Partial, Moves, Gap;
         public double Quality;
         public string Details;
@@ -32,6 +34,7 @@ namespace CleanDisplay
             =>stolen || contraband || (restricted>0 && !covered);
         public static bool CanSuggestLabel(bool hasTool,bool acceptsTarget,bool editable,bool offersPure)
             =>hasTool && acceptsTarget && editable && offersPure;
+        public static bool StackColumns(float width,float textSize)=>width<Math.Max(1,textSize)*22;
         public static bool Chinese(string locale)=>(locale??"").StartsWith("zh",StringComparison.OrdinalIgnoreCase);
         public static string DisplayName(string name,string key,string fallback)
         {
@@ -73,7 +76,12 @@ namespace CleanDisplay
         }
 
         public static Layout Evaluate(List<Stock> items, IEnumerable<Stock> original, int slots, int day, int appeal, bool intro,
-            string region, string category)
+            string region, string category)=>Evaluate(items,original,slots,day,appeal,intro,Selection(region),Selection(category));
+
+        static HashSet<string> Selection(string key)=>key=="不限"?new HashSet<string>():new HashSet<string>{key};
+
+        static Layout Evaluate(List<Stock> items,IEnumerable<Stock> original,int slots,int day,int appeal,bool intro,
+            HashSet<string> regions,HashSet<string> categories)
         {
             var ranks = new Dictionary<string,int>();
             void Add(string tag, int value) { ranks.TryGetValue(tag,out int old); ranks[tag] = old + value; }
@@ -95,13 +103,15 @@ namespace CleanDisplay
                 int value=items.Where(s=>s.Tags.Contains(p.Key) || (p.Key=="MATERIAL" && s.Tags.Contains("ENERGY_CELL"))).Sum(s=>s.Value);
                 int tier=Tier(p.Key,value,day,appeal,water);
                 string faction=Region(p.Key,tier);
-                bool cat=category=="不限" || category==p.Key;
-                bool reg=region=="不限" || faction==region;
+                bool cat=categories.Count==0 || categories.Contains(p.Key);
+                bool reg=regions.Count==0 || regions.Contains(faction);
                 result.Buyers.Add((p.Key,tier,faction));
-                if(cat && reg) { result.Matches++; result.Quality+=tier; }
-                if(cat && category!="不限" || reg && region!="不限") result.Partial++;
+                if(cat && reg) { result.Matches++; result.Quality+=tier;
+                    if(categories.Contains(p.Key)) result.CoveredCategories.Add(p.Key);
+                    if(regions.Contains(faction)) result.CoveredRegions.Add(faction); }
+                if(cat && categories.Count!=0 || reg && regions.Count!=0) result.Partial++;
                 string gap="";
-                if(cat && region=="上层" && faction!="上层" && !new[]{"MATERIAL","MODULE","TOOL"}.Contains(p.Key))
+                if(cat && regions.SetEquals(new[]{"上层"}) && faction!="上层" && !new[]{"MATERIAL","MODULE","TOOL"}.Contains(p.Key))
                 {
                     int missing=Math.Max(0,(p.Key=="HOUSEHOLD_GOOD"?300:350)-value);
                     if(p.Key=="WATER" && water=="pure") missing=0;
@@ -111,17 +121,19 @@ namespace CleanDisplay
                 }
                 lines.Add(p.Key+"  排名值 "+p.Value+" / 当前值 "+value+" / "+tier+"档 / "+faction+" / "+BuyerPool(p.Key,tier)+gap);
             }
-            if(category!="不限" && Types.Contains(category) && !ranked.Take(slots).Any(p=>p.Key==category))
+            result.Coverage=result.CoveredCategories.Count+result.CoveredRegions.Count;
+            foreach(string category in categories.Where(c=>Types.Contains(c) && !ranked.Take(slots).Any(p=>p.Key==c)))
             {
                 ranks.TryGetValue(category,out int score);
                 int cutoff=ranked.Take(slots).Select(p=>p.Value).DefaultIfEmpty(0).Last();
-                result.Gap=Math.Max(1,cutoff-score+1);
-                result.RankNeeded=result.Gap;
+                int gap=Math.Max(1,cutoff-score+1);
+                result.Gap+=gap;
+                if(categories.Count==1) result.RankNeeded=gap;
                 lines.Add(category+" 要稳进入选区，议价值仍差 "+result.Gap);
             }
             if(lines.Count==0) lines.Add("还没有正议价值的主类别入选"); 
-            if(category=="MATERIAL" && region=="上层") lines.Add("当前材料买家池三个档位都属于下层");
-            if(region=="中层") lines.Add("当前类别买家工厂中未核实中层映射");
+            if(categories.Contains("MATERIAL") && regions.SetEquals(new[]{"上层"})) lines.Add("当前材料买家池三个档位都属于下层");
+            if(regions.Contains("中层")) lines.Add("当前类别买家工厂中未核实中层映射");
             result.Tied=ranked.Count>slots && slots>0 && ranked[slots-1].Value==ranked[slots].Value;
             if(result.Tied) lines.Add("截止位并列，按当前枚举顺序估算");
             result.Details=string.Join("\n",lines);
@@ -153,11 +165,14 @@ namespace CleanDisplay
         }
 
         public static Layout Search(List<Stock> stock,int slots,int day,int appeal,bool intro,string region,string category,int width,int height,bool[,] cells=null)
+            =>Search(stock,slots,day,appeal,intro,Selection(region),Selection(category),width,height,cells);
+
+        public static Layout Search(List<Stock> stock,int slots,int day,int appeal,bool intro,HashSet<string> regions,HashSet<string> categories,int width,int height,bool[,] cells=null)
         {
             var original=stock.Where(s=>s.Displayed).ToList();
-            Layout Eval(List<Stock> a)=>Evaluate(a,original,slots,day,appeal,intro,region,category);
+            Layout Eval(List<Stock> a)=>Evaluate(a,original,slots,day,appeal,intro,regions,categories);
             var best=Eval(original);
-            IEnumerable<Layout> Order(IEnumerable<Layout> rows)=>rows.OrderByDescending(r=>r.Matches).ThenByDescending(r=>r.Quality)
+            IEnumerable<Layout> Order(IEnumerable<Layout> rows)=>rows.OrderByDescending(r=>r.Coverage).ThenByDescending(r=>r.Matches).ThenByDescending(r=>r.Quality)
                 .ThenByDescending(r=>r.Partial).ThenBy(r=>r.Gap).ThenBy(r=>r.Items.Sum(i=>i.Area)).ThenBy(r=>r.Moves);
             var beam=new List<Layout>{best};
             var seen=new HashSet<string>{string.Join(",",original.Select(x=>stock.IndexOf(x)))};

@@ -5,11 +5,20 @@ using UnityEngine;
 
 namespace CleanDisplay
 {
+    public sealed class PlannerColumns : UnityEngine.UI.HorizontalOrVerticalLayoutGroup
+    {
+        public float textSize;
+        bool Stacked=>Planner.StackColumns(rectTransform.rect.width,textSize);
+        public override void CalculateLayoutInputHorizontal(){base.CalculateLayoutInputHorizontal(); CalcAlongAxis(0,Stacked);}
+        public override void CalculateLayoutInputVertical()=>CalcAlongAxis(1,Stacked);
+        public override void SetLayoutHorizontal()=>SetChildrenAlongAxis(0,Stacked);
+        public override void SetLayoutVertical()=>SetChildrenAlongAxis(1,Stacked);
+    }
+
     public sealed class PlannerPanel : MonoBehaviour
     {
         GameObject owner;
-        GameObject button;
-        int region, category;
+        readonly HashSet<string> selectedRegions=new HashSet<string>(), selectedCategories=new HashSet<string>();
         readonly string[] regions={"不限","上层","下层"};
         readonly string[] categories={"不限","FOOD","WATER","MEDICAL","HOUSEHOLD_GOOD","SUBSTANCE","MATERIAL","TOOL","MODULE","WEAPON","ARMOR","AMMUNITION"};
         readonly string[] labels={"不限","食物","水","医疗品","日用品","烟酒类","材料","工具","模组","武器","护甲","弹药"};
@@ -66,84 +75,25 @@ namespace CleanDisplay
             return string.Join(T("、",", "),resolved);
         }
 
+        RectTransform section;
+        TMPro.TextMeshProUGUI hostText,result;
+        readonly List<Action> restore=new List<Action>();
+
         void LateUpdate()
         {
             var manager=ClienteleUIManager.Instance;
-            var current=manager==null ? null : manager.panel;
-            if(current==null || !current.activeInHierarchy)
-            {
-                if(button!=null || section!=null) Detach();
-                return;
-            }
-            string selected=LocHelper.GetCurrentLocaleCode();
-            if(owner==current && button!=null && selected==locale) return;
-            bool reopen=owner==current && section!=null;
-            locale=selected;
-            Detach();
-            var panel=current.transform as RectTransform;
-            if(panel==null || manager.normalCustomerTitleTMP==null) return;
-            owner=current;
-            button=new GameObject("CleanDisplay.ClientelePlanner",typeof(RectTransform),
-                typeof(UnityEngine.UI.LayoutElement),typeof(UnityEngine.UI.Image),typeof(UnityEngine.UI.Button));
-            button.transform.SetParent(panel,false);
-            button.GetComponent<UnityEngine.UI.LayoutElement>().ignoreLayout=true;
-            var face=button.GetComponent<UnityEngine.UI.Image>();
-            face.color=new Color(.18f,.23f,.28f,1f);
-            var control=button.GetComponent<UnityEngine.UI.Button>();
-            control.targetGraphic=face;
-            control.onClick.AddListener(TogglePlanner);
-            var label=new GameObject("Label",typeof(RectTransform),typeof(TMPro.TextMeshProUGUI));
-            label.transform.SetParent(button.transform,false);
-            var caption=label.GetComponent<TMPro.TextMeshProUGUI>();
-            caption.font=manager.normalCustomerTitleTMP.font;
-            caption.fontSize=manager.normalCustomerTitleTMP.fontSize;
-            caption.text=T("陈列规划","Plan display");
-            caption.alignment=TMPro.TextAlignmentOptions.Center;
-            caption.raycastTarget=false;
-            var inner=(RectTransform)label.transform;
-            inner.anchorMin=Vector2.zero; inner.anchorMax=Vector2.one;
-            inner.offsetMin=inner.offsetMax=Vector2.zero;
-            var rect=(RectTransform)button.transform;
-            float h=Mathf.Max(20,caption.fontSize*1.7f);
-            rect.sizeDelta=new Vector2(Mathf.Max(76,caption.fontSize*(Planner.Chinese(locale)?5:7)),h);
-            rect.anchorMin=rect.anchorMax=rect.pivot=new Vector2(0,1);
-            PositionButton(panel,rect);
-            if(reopen) TogglePlanner();
+            var panel=manager==null?null:manager.panel;
+            string code=panel!=null && panel.activeInHierarchy?LocHelper.GetCurrentLocaleCode():null;
+            if(owner!=null && (panel!=owner || !owner.activeInHierarchy || code!=locale)) Detach();
+            if(section!=null || panel==null || !panel.activeInHierarchy) return;
+            if(manager.normalCustomerTitleTMP==null || manager.normalCustomerTMP==null || manager.merchandiseCustomerTMP==null) return;
+            var root=panel.transform as RectTransform;
+            if(root==null || root.rect.height<=0) return;
+            owner=panel;
+            locale=code;
+            hostText=manager.normalCustomerTMP;
+            Mount(root,manager);
         }
-        void PositionButton(RectTransform panel,RectTransform rect)
-        {
-            // Use free space inside the panel. Check existing text and controls in panel coordinates.
-            var occupied=new List<Rect>();
-            var corners=new Vector3[4];
-            void Reserve(RectTransform target)
-            {
-                target.GetWorldCorners(corners);
-                var bounds=new Bounds(panel.InverseTransformPoint(corners[0]),Vector3.zero);
-                foreach(var corner in corners) bounds.Encapsulate(panel.InverseTransformPoint(corner));
-                occupied.Add(Rect.MinMaxRect(bounds.min.x-2,bounds.min.y-2,bounds.max.x+2,bounds.max.y+2));
-            }
-            foreach(var text in panel.GetComponentsInChildren<TMPro.TMP_Text>())
-                if(!text.transform.IsChildOf(rect)) Reserve(text.rectTransform);
-            foreach(var control in panel.GetComponentsInChildren<UnityEngine.UI.Selectable>())
-                if(!control.transform.IsChildOf(rect)) Reserve((RectTransform)control.transform);
-            var area=panel.rect;
-            for(float y=4;y+rect.rect.height<=area.height;y+=6)
-            for(float x=area.width-rect.rect.width-4;x>=0;x-=6)
-            {
-                var spot=new Rect(area.xMin+x,area.yMax-y-rect.rect.height,rect.rect.width,rect.rect.height);
-                if(occupied.Exists(other=>other.Overlaps(spot))) continue;
-                rect.anchoredPosition=new Vector2(x,-y);
-                return;
-            }
-            // A full panel has no safe interior slot. Place the tab immediately below its edge.
-            rect.anchoredPosition=new Vector2(4,-area.height-2);
-        }
-        RectTransform section;
-        TMPro.TextMeshProUGUI hostText, result, factionFilter, categoryFilter;
-        bool inline;
-        readonly List<TMPro.TextMeshProUGUI> hidden = new List<TMPro.TextMeshProUGUI>();
-        readonly List<int> limits = new List<int>();
-
         RectTransform Child(Transform parent,string name)
         {
             var rect=(RectTransform)new GameObject(name,typeof(RectTransform)).transform;
@@ -182,104 +132,144 @@ namespace CleanDisplay
             label.alignment=TMPro.TextAlignmentOptions.Center;
             return label;
         }
-        void SetFilters()
+        static UnityEngine.UI.VerticalLayoutGroup Vertical(RectTransform parent)
         {
-            factionFilter.text=T("买家阵营：","Buyer faction: ")+Faction(regions[region])+"  ›";
-            categoryFilter.text=T("商品类别：","Goods: ")+Category(category)+"  ›";
-            result.text=T("点选买家和商品，再查看摆放建议。","Choose a faction and goods, then check your stock.");
-        }
-        void TogglePlanner()
-        {
-            if(section!=null) { CloseSection(); return; }
-            var manager=ClienteleUIManager.Instance;
-            if(manager==null || manager.panel!=owner) return;
-            hostText=manager.normalCustomerTMP;
-            if(hostText==null || !hostText.transform.IsChildOf(owner.transform)) return;
-            var scroll=hostText.GetComponentInParent<UnityEngine.UI.ScrollRect>();
-            if(scroll!=null && !scroll.transform.IsChildOf(owner.transform)) scroll=null;
-            var content=scroll==null ? null : scroll.content;
-            var group=content==null ? null : content.GetComponent<UnityEngine.UI.VerticalLayoutGroup>();
-            var fitter=content==null ? null : content.GetComponent<UnityEngine.UI.ContentSizeFitter>();
-            inline=group!=null && group.isActiveAndEnabled && group.childControlHeight && fitter!=null &&
-                fitter.isActiveAndEnabled && fitter.verticalFit==UnityEngine.UI.ContentSizeFitter.FitMode.PreferredSize;
-            RectTransform body;
-            if(inline)
-            {
-                section=Child(content,"CleanDisplay.Inline");
-                body=section;
-            }
-            else
-            {
-                // Use the native information viewport as an internal tab. Preserve its original scroll position.
-                var viewport=scroll==null ? null : scroll.viewport;
-                bool useViewport=viewport!=null && viewport!=content && content!=null && content.IsChildOf(viewport) &&
-                    !viewport.GetComponentsInChildren<UnityEngine.UI.Selectable>().Any();
-                RectTransform slot=useViewport ? viewport : hostText.rectTransform;
-                section=Child(slot,"CleanDisplay.PlannerTab");
-                section.gameObject.AddComponent<UnityEngine.UI.LayoutElement>().ignoreLayout=true;
-                Stretch(section);
-                section.gameObject.AddComponent<UnityEngine.UI.RectMask2D>();
-                foreach(var label in slot.GetComponentsInChildren<TMPro.TextMeshProUGUI>())
-                {
-                    hidden.Add(label);
-                    limits.Add(label.maxVisibleCharacters);
-                    label.maxVisibleCharacters=0;
-                }
-                var surface=section.gameObject.AddComponent<UnityEngine.UI.Image>();
-                surface.color=Color.clear;
-                var scroller=section.gameObject.AddComponent<UnityEngine.UI.ScrollRect>();
-                scroller.horizontal=false;
-                scroller.movementType=UnityEngine.UI.ScrollRect.MovementType.Clamped;
-                scroller.scrollSensitivity=24;
-                body=Child(section,"Content");
-                body.anchorMin=new Vector2(0,1); body.anchorMax=Vector2.one;
-                body.pivot=new Vector2(.5f,1); body.sizeDelta=Vector2.zero;
-                body.anchoredPosition=Vector2.zero;
-                scroller.viewport=section; scroller.content=body;
-                body.gameObject.AddComponent<UnityEngine.UI.ContentSizeFitter>().verticalFit=UnityEngine.UI.ContentSizeFitter.FitMode.PreferredSize;
-            }
-            var layout=body.gameObject.AddComponent<UnityEngine.UI.VerticalLayoutGroup>();
-            layout.childControlWidth=layout.childControlHeight=true;
-            layout.childForceExpandHeight=false; layout.spacing=3;
-            layout.padding=new RectOffset(4,4,4,4);
-            ActionRow(body,inline?T("收起陈列规划","Hide plan"):T("返回顾客群体","Back to clientele"),CloseSection);
-            factionFilter=ActionRow(body,T("买家阵营","Buyer faction"),()=>{region=(region+1)%regions.Length; SetFilters();});
-            categoryFilter=ActionRow(body,T("商品类别","Goods"),()=>{category=(category+1)%categories.Length; SetFilters();});
-            ActionRow(body,T("查看摆放建议","Check my stock"),()=>{
-                try { result.text=Plan(); } catch(Exception){ result.text=T("暂时读不到库存。请重新打开顾客群体再试。","Reopen the clientele panel and try again. Your stock could not be read."); }
-            });
-            result=Label(Child(body,"Result"),"");
-            SetFilters();
-            if(inline)
-            {
-                UnityEngine.UI.LayoutRebuilder.ForceRebuildLayoutImmediate(content);
-                scroll.verticalNormalizedPosition=0;
-            }
-        }
-        void CloseSection()
-        {
-            if(section!=null)
-            {
-                section.gameObject.SetActive(false);
-                UnityEngine.Object.Destroy(section.gameObject);
-                section=null;
-            }
-            for(int i=0;i<hidden.Count;i++)
-                if(hidden[i]!=null) hidden[i].maxVisibleCharacters=limits[i];
-            hidden.Clear(); limits.Clear();
+            var group=parent.gameObject.AddComponent<UnityEngine.UI.VerticalLayoutGroup>();
+            group.childControlWidth=group.childControlHeight=true;
+            group.childForceExpandHeight=false;
+            group.spacing=3;
+            return group;
         }
 
+        static Bounds BoundsIn(RectTransform root,RectTransform rect)
+        {
+            var corners=new Vector3[4];
+            rect.GetWorldCorners(corners);
+            var bounds=new Bounds(root.InverseTransformPoint(corners[0]),Vector3.zero);
+            foreach(var corner in corners) bounds.Encapsulate(root.InverseTransformPoint(corner));
+            return bounds;
+        }
+
+        void Borrow(RectTransform rect,RectTransform parent)
+        {
+            var old=rect.parent; int index=rect.GetSiblingIndex();
+            var min=rect.anchorMin; var max=rect.anchorMax; var pivot=rect.pivot;
+            var size=rect.sizeDelta; var position=rect.anchoredPosition3D;
+            restore.Add(()=>{
+                if(rect==null || old==null) return;
+                rect.SetParent(old,false);
+                rect.SetSiblingIndex(index);
+                rect.anchorMin=min; rect.anchorMax=max; rect.pivot=pivot;
+                rect.sizeDelta=size; rect.anchoredPosition3D=position;
+            });
+            rect.SetParent(parent,false);
+        }
+
+        void Mount(RectTransform root,ClienteleUIManager manager)
+        {
+            var merch=manager.merchandiseCustomerTMP.rectTransform;
+            var title=manager.normalCustomerTitleTMP.rectTransform;
+            var normal=hostText.rectTransform;
+            if(!merch.IsChildOf(root) || !normal.IsChildOf(root) || !title.IsChildOf(root)) return;
+            var original=BoundsIn(root,merch);
+            var heading=BoundsIn(root,title);
+            var controls=root.GetComponentsInChildren<MonoBehaviour>(true)
+                .Where(x=>x is UnityEngine.UI.Selectable || x is UnityEngine.EventSystems.IPointerEnterHandler ||
+                    x is UnityEngine.EventSystems.IPointerClickHandler)
+                .Select(x=>x.transform as RectTransform).Where(x=>x!=null).Distinct().ToArray();
+            var info=controls.Where(x=>!controls.Any(other=>other!=x && x.IsChildOf(other) && !title.IsChildOf(other)))
+                .Where(x=>!x.IsChildOf(title) && !title.IsChildOf(x))
+                .Where(x=>Mathf.Abs(BoundsIn(root,x).center.y-heading.center.y)<=Mathf.Max(3,Mathf.Min(heading.size.y,BoundsIn(root,x).size.y)*.55f))
+                .ToArray();
+            section=Child(root,"CleanDisplay.ClienteleContent");
+            section.gameObject.AddComponent<UnityEngine.UI.LayoutElement>().ignoreLayout=true;
+            Stretch(section);
+            float inset=Mathf.Max(2,original.min.x-root.rect.xMin);
+            section.offsetMin=new Vector2(inset,4);
+            section.offsetMax=new Vector2(-inset,-Mathf.Max(0,root.rect.yMax-original.max.y));
+            section.gameObject.AddComponent<UnityEngine.UI.RectMask2D>();
+            section.gameObject.AddComponent<UnityEngine.UI.Image>().color=Color.clear;
+            var scroll=section.gameObject.AddComponent<UnityEngine.UI.ScrollRect>();
+            scroll.horizontal=false; scroll.scrollSensitivity=24;
+            scroll.movementType=UnityEngine.UI.ScrollRect.MovementType.Clamped;
+            var body=Child(section,"Content");
+            body.anchorMin=new Vector2(0,1); body.anchorMax=Vector2.one;
+            body.pivot=new Vector2(.5f,1); body.sizeDelta=Vector2.zero;
+            scroll.viewport=section; scroll.content=body;
+            Vertical(body);
+            body.gameObject.AddComponent<UnityEngine.UI.ContentSizeFitter>().verticalFit=UnityEngine.UI.ContentSizeFitter.FitMode.PreferredSize;
+            Borrow(merch,body);
+            var row=Child(body,"NormalCustomerHeading");
+            var horizontal=row.gameObject.AddComponent<UnityEngine.UI.HorizontalLayoutGroup>();
+            horizontal.childControlHeight=horizontal.childControlWidth=true;
+            horizontal.childForceExpandWidth=false;
+            Borrow(title,row);
+            foreach(var icon in info)
+            {
+                var size=icon.rect.size;
+                var slot=Child(row,"Info");
+                var element=slot.gameObject.AddComponent<UnityEngine.UI.LayoutElement>();
+                element.preferredWidth=size.x; element.preferredHeight=size.y;
+                Borrow(icon,slot); Stretch(icon);
+            }
+            Borrow(normal,body);
+            Label(Child(body,"PlannerTitle"),T("陈列规划","Display plan"));
+            var columns=Child(body,"Columns");
+            var grid=columns.gameObject.AddComponent<PlannerColumns>();
+            grid.textSize=hostText.fontSize;
+            grid.childControlWidth=grid.childControlHeight=true;
+            grid.childForceExpandHeight=false; grid.spacing=5;
+            RectTransform Column(string name,float weight)
+            {
+                var column=Child(columns,name);
+                var element=column.gameObject.AddComponent<UnityEngine.UI.LayoutElement>();
+                element.minWidth=0; element.preferredWidth=0; element.flexibleWidth=weight;
+                Vertical(column);
+                Label(Child(column,"Heading"),name);
+                return column;
+            }
+            var factions=Column(T("买家阵营","Buyer faction"),1);
+            var goods=Column(T("商品类别","Goods"),1.25f);
+            var suggestions=Column(T("摆放建议","Suggestions"),2);
+            foreach(var id in regions.Skip(1)) Checkbox(factions,selectedRegions,id,Faction(id));
+            for(int i=1;i<categories.Length;i++) Checkbox(goods,selectedCategories,categories[i],Category(i));
+            ActionRow(suggestions,T("查看建议","Check stock"),Refresh);
+            result=Label(Child(suggestions,"Advice"),T("可多选。不勾选表示不限。","Select any options. Leave a group empty for any."));
+            UnityEngine.UI.LayoutRebuilder.ForceRebuildLayoutImmediate(body);
+            scroll.verticalNormalizedPosition=1;
+        }
+        void Checkbox(RectTransform parent,HashSet<string> selected,string id,string name)
+        {
+            var rect=Child(parent,name);
+            var background=rect.gameObject.AddComponent<UnityEngine.UI.Image>();
+            background.color=new Color(.18f,.23f,.28f,1);
+            var toggle=rect.gameObject.AddComponent<UnityEngine.UI.Toggle>();
+            toggle.targetGraphic=background;
+            var label=Label(Child(rect,"Label"),"");
+            Stretch(label.rectTransform);
+            label.alignment=TMPro.TextAlignmentOptions.MidlineLeft;
+            var element=rect.gameObject.AddComponent<UnityEngine.UI.LayoutElement>();
+            element.minHeight=Mathf.Max(24,hostText.fontSize*2.2f);
+            toggle.isOn=selected.Contains(id);
+            void Caption(bool on)=>label.text=(on?"[✓] ":"[  ] ")+name;
+            Caption(toggle.isOn);
+            toggle.onValueChanged.AddListener(on=>{
+                if(on) selected.Add(id); else selected.Remove(id);
+                Caption(on);
+                if(result!=null) result.text=T("点“查看建议”按当前选择重新规划。","Check stock for your new selection.");
+            });
+        }
+        void Refresh()
+        {
+            try { result.text=Plan(); }
+            catch(Exception){result.text=T("暂时读不到库存，请稍后再试。","Try again once your stock is ready.");}
+        }
         public void Detach()
         {
-            CloseSection();
-            if(button!=null)
-            {
-                button.GetComponent<UnityEngine.UI.Button>().onClick.RemoveListener(TogglePlanner);
-                button.SetActive(false);
-                UnityEngine.Object.Destroy(button);
-            }
-            button=null;
-            owner=null;
+            for(int i=restore.Count-1;i>=0;i--) restore[i]();
+            restore.Clear();
+            if(section!=null){section.gameObject.SetActive(false); UnityEngine.Object.Destroy(section.gameObject);}
+            section=null; result=null; owner=null;
         }
 
         void OnDestroy()=>Detach();
@@ -344,7 +334,7 @@ namespace CleanDisplay
             }
             Read(grid,true);Read(entry.backInvinvElement,false);
             var store=PlayerStore.Instance;
-            var result=Planner.Search(stock,store.GetShowcaseTypeVisitorCount(),StoreStation.Instance.dayCounter,store.GetCurrentStoreAttractiveness(),!store.skipIntro,regions[region],categories[category],width,height,cells);
+            var result=Planner.Search(stock,store.GetShowcaseTypeVisitorCount(),StoreStation.Instance.dayCounter,store.GetCurrentStoreAttractiveness(),!store.skipIntro,selectedRegions,selectedCategories,width,height,cells);
             var before=stock.Where(s=>s.Displayed).ToList();
             var add=result.Items.Except(before).ToList();
             var remove=before.Except(result.Items).ToList();
@@ -354,6 +344,11 @@ namespace CleanDisplay
             if(result.Moves==0 && unsafeDisplay.Count==0) advice.Add(T("先保持当前陈列。","Keep the current display."));
             if(add.Count>0) advice.Add(T("可能需要挪动柜里的货。请在展示柜里确认能摆下。","You may need to rearrange the case. Check that the goods fit before moving them."));
             if(result.Matches==0) advice.Add(T("这次没有找到能吸引目标买家的摆法。","No arrangement checked would attract your chosen buyers."));
+            foreach(var id in regions.Where(id=>selectedRegions.Contains(id) && !result.CoveredRegions.Contains(id)))
+                advice.Add(T("这套摆法还没吸引到"+Faction(id)+"买家。","This display does not yet attract "+Faction(id)+" buyers."));
+            for(int i=1;i<categories.Length;i++)
+                if(selectedCategories.Contains(categories[i]) && !result.CoveredCategories.Contains(categories[i]))
+                    advice.Add(T("还没吸引到想买"+Category(i)+"的目标买家。","No matching buyer for "+Category(i)+" yet."));
             foreach(var buyer in result.Buyers)
             {
                 string goods=Category(Array.IndexOf(categories,buyer.Type));
@@ -365,11 +360,11 @@ namespace CleanDisplay
             else if(!store.skipIntro && StoreStation.Instance.dayCounter==1) advice.Add(T("等序章第一天结束后再试。","Try again after the first day of the introduction."));
             else if(store.GetShowcaseTypeVisitorCount()==0) advice.Add(T("先增加展示柜的招客名额。","Unlock a showcase visitor slot first."));
             if(result.RankNeeded>0) advice.Add(T("增加这类商品的议价价值，还差约","Add goods of this kind worth about ")+result.RankNeeded+T("信用点才更有把握争到名额。"," more credits in negotiations to secure a slot."));
-            if(result.ValueNeeded>0) advice.Add(T("想吸引上层买家，这类货的陈列价值还差","To attract upper-level buyers, raise the displayed value of these goods by ")+result.ValueNeeded+T("信用点。"," credits."));
+            if(selectedCategories.Count==1 && result.ValueNeeded>0) advice.Add(T("想吸引上层买家，这类货的陈列价值还差","To attract upper-level buyers, raise the displayed value of these goods by ")+result.ValueNeeded+T("信用点。"," credits."));
             if(result.DaysNeeded>0) advice.Add(T("等到第14天再试，上层买家届时才会考虑这类陈列。","Try again on day 14, when upper-level buyers can respond to this display."));
-            if(region==1 && new[]{"MATERIAL","TOOL","MODULE"}.Contains(categories[category])) advice.Add(T("换一种商品。这类商品吸引的买家都来自下层。","Choose different goods. These goods attract lower-level buyers."));
+            if(selectedRegions.SetEquals(new[]{"上层"}) && selectedCategories.Overlaps(new[]{"MATERIAL","TOOL","MODULE"})) advice.Add(T("换一种商品。这类商品吸引的买家都来自下层。","Choose different goods. These goods attract lower-level buyers."));
             if(result.Tied) advice.Add(T("最后一个名额有几个类别并列，实际来客可能不同。","Several kinds of goods are tied for the last slot. The buyer may differ."));
-            if(categories[category]=="WATER")
+            if(selectedCategories.Contains("WATER"))
             {
                 var target=waters.FirstOrDefault(water=>machines.Any(tool=>Planner.CanSuggestLabel(true,tool.MayTarget(water) && tool.CanTarget(water),true,true)));
                 string editableWater=target==null?null:Planner.DisplayName(target.GetDisplayName(true),target.identifier,T("这瓶水","this water"));

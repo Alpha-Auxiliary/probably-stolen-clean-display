@@ -46,6 +46,16 @@ class Tests
             && !Planner.CanSuggestLabel(true,true,false,true) && !Planner.CanSuggestLabel(true,true,true,false)
             && Planner.CanSuggestLabel(true,true,true,true),"label tool and target gates");
         Check(Planner.Tier("WATER",1,14,100,"pure")==3 && Planner.Tier("WATER",1,14,100,null)==1,"displayed purity affects water tier at same value");
+        Check(Planner.StackColumns(180,14) && !Planner.StackColumns(512,14) && Planner.StackColumns(512,28),"narrow panels and large fonts stack columns");
+        var factions=new HashSet<string>{"上层","下层"};
+        var goods=new HashSet<string>{"FOOD","MEDICAL"};
+        var selectionStock=new List<Stock>{S("FOOD",20,350),S("MEDICAL",40,145)};
+        Layout Multi(int slots)=>Planner.Search(selectionStock,slots,14,100,false,factions,goods,3,1);
+        Check(Multi(2).Coverage==4 && Multi(2).CoveredRegions.SetEquals(factions) && Multi(2).CoveredCategories.SetEquals(goods),"two factions and two goods in one arrangement");
+        Check(Multi(1).Coverage==2 && Multi(1).CoveredCategories.Count==1,"unmet goals stay distinguishable when only one slot exists");
+        factions.Clear(); goods.Clear();
+        Check(Multi(2).Matches==2,"empty groups accept all");
+        goods.Add("WATER"); Check(Multi(2).CoveredCategories.Count==0,"unavailable requested goods");
         var stock=new List<Stock>{material,S("FOOD",10,350,false)};
         var plan=Planner.Search(stock,1,14,100,false,"上层","FOOD",1,1);
         Check(plan.Matches==1 && plan.Moves==2,"swap under capacity");
