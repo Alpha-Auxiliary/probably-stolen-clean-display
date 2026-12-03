@@ -1,0 +1,36 @@
+using System;
+using System.Collections.Generic;
+using CleanDisplay;
+class Tests
+{
+    static Stock S(string t,int rank,int value,bool shown=true)=>new Stock{Tags=new[]{t},Rank=rank,Value=value,Displayed=shown,Width=1,Height=1};
+    static void Check(bool ok,string name){if(!ok)throw new Exception(name);Console.WriteLine("PASS "+name);}
+    static void Main()
+    {
+        var food=S("FOOD",10,350);var material=S("MATERIAL",20,600);
+        var both=new List<Stock>{food,material};
+        Layout E(int slots,string r,string c)=>Planner.Evaluate(both,both,slots,14,100,false,r,c);
+        Check(E(1,"上层","FOOD").Matches==0,"competition");
+        Check(E(2,"上层","FOOD").Matches==1,"combined filters and two values");
+        Check(E(2,"上层","MATERIAL").Matches==0,"engineer remains lower");
+        Check(E(2,"中层","FOOD").Matches==0 && E(2,"中层","FOOD").Partial>0,"partial fallback");
+        Check(Planner.Tier("FOOD",350,13,100,null)==2 && Planner.Tier("WATER",1,14,100,"pure")==3 && Planner.Tier("TOOL",0,1,100,null)==2,"day water tool");
+        Check(Planner.Tier("HOUSEHOLD_GOOD",300,14,100,null)==3 && Planner.Tier("FOOD",300,14,100,null)==2,"household boundary");
+        Check(Planner.Evaluate(both,both,2,1,400,true,"不限","FOOD").Matches==0,"intro gate");
+        Check(Planner.Evaluate(both,both,2,14,99,false,"不限","不限").Matches==0,"appeal gate");
+        var energy=S("ENERGY_CELL",400,400);
+        Check(Planner.Evaluate(new List<Stock>{energy},new[]{energy},1,14,100,false,"下层","MATERIAL").Matches==1,"energy material alias");
+        var water=new List<Stock>{S("WATER",10,10)};
+        var lowWater=Planner.Evaluate(water,water,1,14,100,false,"下层","WATER");
+        Check(lowWater.Matches==1 && lowWater.Quality==1,"base water all lower");
+        var smoke=new List<Stock>{S("SUBSTANCE",10,350)};
+        Check(Planner.Evaluate(smoke,smoke,1,14,100,false,"上层","SUBSTANCE").Matches==1,"substance upper");
+        var med=new List<Stock>{S("MEDICAL",10,145)};
+        var nurse=Planner.Evaluate(med,med,1,14,100,false,"下层","MEDICAL");
+        Check(nurse.Matches==1 && nurse.Details.Contains("中层区护士"),"nurse name and faction");
+        var stock=new List<Stock>{material,S("FOOD",10,350,false)};
+        var plan=Planner.Search(stock,1,14,100,false,"上层","FOOD",1,1);
+        Check(plan.Matches==1 && plan.Moves==2,"swap under capacity");
+        Check(Planner.Search(stock,1,14,100,false,"上层","FOOD",1,1,new bool[1,1]).Matches==0,"blocked cell");
+    }
+}

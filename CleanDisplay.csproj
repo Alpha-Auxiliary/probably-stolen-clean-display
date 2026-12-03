@@ -1,0 +1,41 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <TargetFramework>netstandard2.1</TargetFramework>
+    <LangVersion>latest</LangVersion>
+    <AssemblyName>CleanDisplay</AssemblyName>
+    <RootNamespace>CleanDisplay</RootNamespace>
+    <GameDir Condition="'$(GameDir)' == ''">$(PROBABLY_STOLEN_DIR)</GameDir>
+    <GameManagedDir Condition="'$(GameDir)' != ''">$([System.IO.Path]::Combine('$(GameDir)', 'Probably Stolen_Data', 'Managed'))</GameManagedDir>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <Reference Include="Assembly-CSharp" Condition="'$(GameManagedDir)' != ''">
+      <HintPath>$(GameManagedDir)\Assembly-CSharp.dll</HintPath>
+      <Private>false</Private>
+    </Reference>
+    <Reference Include="UnityEngine.CoreModule" Condition="'$(GameManagedDir)' != ''">
+      <HintPath>$(GameManagedDir)\UnityEngine.CoreModule.dll</HintPath>
+      <Private>false</Private>
+    </Reference>
+  </ItemGroup>
+
+  <ItemGroup>
+    <None Update="manifest.xml" CopyToOutputDirectory="PreserveNewest" />
+  </ItemGroup>
+
+  <Target Name="CheckGameReferences" BeforeTargets="ResolveAssemblyReferences">
+    <Error Condition="'$(GameDir)' == ''"
+           Text="Set GameDir to the Probably Stolen install folder (the folder with Probably Stolen.exe)." />
+    <Error Condition="'$(GameDir)' != '' and !Exists('$(GameManagedDir)\Assembly-CSharp.dll')"
+           Text="Assembly-CSharp.dll not found in $(GameManagedDir). Use Steam &gt; Manage &gt; Browse local files to locate the game." />
+    <Error Condition="'$(GameDir)' != '' and !Exists('$(GameManagedDir)\UnityEngine.CoreModule.dll')"
+           Text="UnityEngine.CoreModule.dll not found in $(GameManagedDir). Check your game installation." />
+  </Target>
+  <ItemGroup>
+    <Reference Include="UnityEngine.UI"><HintPath>$(GameManagedDir)\UnityEngine.UI.dll</HintPath><Private>false</Private></Reference>
+    <Reference Include="UnityEngine.UIModule"><HintPath>$(GameManagedDir)\UnityEngine.UIModule.dll</HintPath><Private>false</Private></Reference>
+    <Reference Include="Unity.TextMeshPro"><HintPath>$(GameManagedDir)\Unity.TextMeshPro.dll</HintPath><Private>false</Private></Reference>
+    <Compile Remove="PlannerChecks/**/*" />
+    <Reference Include="UnityEngine.IMGUIModule"><HintPath>$(GameManagedDir)\UnityEngine.IMGUIModule.dll</HintPath><Private>false</Private></Reference>
+  </ItemGroup>
+</Project>
