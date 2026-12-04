@@ -19,6 +19,8 @@ namespace CleanDisplay
     {
         GameObject owner;
         readonly HashSet<string> selectedPeople=new HashSet<string>();
+        bool merchandiseExpanded,normalExpanded;
+        readonly HashSet<string> expandedGroups=new HashSet<string>();
         string locale;
         string T(string chinese,string english)=>Planner.Chinese(locale)?chinese:english;
         string Person(Visitor visitor)
@@ -57,11 +59,12 @@ namespace CleanDisplay
             rect.anchorMin=Vector2.zero; rect.anchorMax=Vector2.one;
             rect.offsetMin=rect.offsetMax=Vector2.zero;
         }
-        TMPro.TextMeshProUGUI Label(RectTransform rect,string value)
+        float HeadingSize=>hostText.fontSize*1.2f;
+        TMPro.TextMeshProUGUI Label(RectTransform rect,string value,bool heading=false)
         {
             var label=rect.gameObject.AddComponent<TMPro.TextMeshProUGUI>();
             label.font=hostText.font;
-            label.fontSize=hostText.fontSize;
+            label.fontSize=heading?HeadingSize:hostText.fontSize;
             label.color=hostText.color;
             label.raycastTarget=false;
             label.richText=false;
@@ -91,6 +94,76 @@ namespace CleanDisplay
             group.childForceExpandHeight=false;
             group.spacing=3;
             return group;
+        }
+
+        void Style(TMPro.TextMeshProUGUI text,float size)
+        {
+            float old=text.fontSize; bool auto=text.enableAutoSizing;
+            restore.Add(()=>{
+                if(text==null) return;
+                text.enableAutoSizing=auto; text.fontSize=old;
+            });
+            text.enableAutoSizing=false; text.fontSize=size;
+        }
+
+        RectTransform Foldout(RectTransform parent,string caption,bool expanded,Action<bool> remember,bool sub,
+            out TMPro.TextMeshProUGUI titleLabel,RectTransform title=null,RectTransform[] icons=null)
+        {
+            titleLabel=null;
+            var foldout=Child(parent,"Foldout");
+            Vertical(foldout);
+            var row=Child(foldout,"Heading");
+            var heading=row.gameObject.AddComponent<UnityEngine.UI.HorizontalLayoutGroup>();
+            heading.childControlHeight=heading.childControlWidth=true;
+            heading.childForceExpandWidth=false;
+            var header=Child(row,"FoldoutButton");
+            var layout=header.gameObject.AddComponent<UnityEngine.UI.HorizontalLayoutGroup>();
+            layout.childControlWidth=layout.childControlHeight=true;
+            layout.childForceExpandWidth=false;
+            layout.padding=new RectOffset(6,6,3,3);
+            var size=header.gameObject.AddComponent<UnityEngine.UI.LayoutElement>();
+            size.minHeight=Mathf.Max(24,hostText.fontSize*1.8f);
+            size.flexibleWidth=1;
+            var background=header.gameObject.AddComponent<UnityEngine.UI.Image>();
+            background.color=new Color(.18f,.23f,.28f,1f);
+            var button=header.gameObject.AddComponent<UnityEngine.UI.Button>();
+            button.targetGraphic=background;
+            var arrow=Label(Child(header,"Arrow"),"");
+            arrow.alignment=TMPro.TextAlignmentOptions.Center;
+            arrow.gameObject.AddComponent<UnityEngine.UI.LayoutElement>().preferredWidth=hostText.fontSize*1.5f;
+            if(title==null)
+            {
+                titleLabel=Label(Child(header,"Title"),caption,!sub);
+                titleLabel.alignment=TMPro.TextAlignmentOptions.MidlineLeft;
+            }
+            else Borrow(title,header);
+            if(icons!=null)
+            {
+                foreach(var icon in icons)
+                {
+                    var iconSize=icon.rect.size;
+                    var slot=Child(row,"Info");
+                    var element=slot.gameObject.AddComponent<UnityEngine.UI.LayoutElement>();
+                    element.preferredWidth=iconSize.x; element.preferredHeight=iconSize.y;
+                    Borrow(icon,slot); Stretch(icon);
+                }
+            }
+
+            var content=Child(foldout,"Content");
+            var contentLayout=Vertical(content);
+            if(sub) contentLayout.padding=new RectOffset(14,0,0,0);
+            void Apply()
+            {
+                arrow.text=expanded?"▼":"▶";
+                content.gameObject.SetActive(expanded);
+            }
+            button.onClick.AddListener(()=>{
+                expanded=!expanded;
+                remember(expanded);
+                Apply();
+            });
+            Apply();
+            return content;
         }
 
         static Bounds BoundsIn(RectTransform root,RectTransform rect)
@@ -150,22 +223,15 @@ namespace CleanDisplay
             scroll.viewport=section; scroll.content=body;
             Vertical(body);
             body.gameObject.AddComponent<UnityEngine.UI.ContentSizeFitter>().verticalFit=UnityEngine.UI.ContentSizeFitter.FitMode.PreferredSize;
-            Borrow(merch,body);
-            var row=Child(body,"NormalCustomerHeading");
-            var horizontal=row.gameObject.AddComponent<UnityEngine.UI.HorizontalLayoutGroup>();
-            horizontal.childControlHeight=horizontal.childControlWidth=true;
-            horizontal.childForceExpandWidth=false;
-            Borrow(title,row);
-            foreach(var icon in info)
-            {
-                var size=icon.rect.size;
-                var slot=Child(row,"Info");
-                var element=slot.gameObject.AddComponent<UnityEngine.UI.LayoutElement>();
-                element.preferredWidth=size.x; element.preferredHeight=size.y;
-                Borrow(icon,slot); Stretch(icon);
-            }
-            Borrow(normal,body);
-            Label(Child(body,"PlannerTitle"),T("陈列规划","Display plan"));
+            var merchandiseContent=Foldout(body,T("展示商品吸引的预期买家","Expected buyers attracted by displayed merchandise"),
+                merchandiseExpanded,expanded=>merchandiseExpanded=expanded,false,out _);
+            Borrow(merch,merchandiseContent);
+            var normalContent=Foldout(body,null,normalExpanded,expanded=>normalExpanded=expanded,false,out _,title,info);
+            Borrow(normal,normalContent);
+            Style(manager.merchandiseCustomerTMP,hostText.fontSize);
+            Style(hostText,hostText.fontSize);
+            Style(manager.normalCustomerTitleTMP,HeadingSize);
+            Label(Child(body,"PlannerTitle"),T("陈列规划","Display plan"),true);
             var columns=Child(body,"Columns");
             var grid=columns.gameObject.AddComponent<PlannerColumns>();
             grid.textSize=hostText.fontSize;
@@ -177,23 +243,35 @@ namespace CleanDisplay
                 var element=column.gameObject.AddComponent<UnityEngine.UI.LayoutElement>();
                 element.minWidth=0; element.preferredWidth=0; element.flexibleWidth=weight;
                 Vertical(column);
-                Label(Child(column,"Heading"),name);
+                Label(Child(column,"Heading"),name,true);
                 return column;
             }
-            var people=Column(T("想邀请谁？","Who would you like to invite?"),2);
+            var people=Column(T("想让谁来购物？","Who would you like to shop here?"),2);
             var suggestions=Column(T("摆放建议","Suggestions"),2);
-            foreach(var group in Visitor.All.GroupBy(v=>v.Tier>0?0:v.Route=="black_lamp"?1:2))
+            foreach(var group in Visitor.All.Where(v=>v.IsShoppingTarget).GroupBy(v=>v.IsGunBuyer?"permit_gun":v.Route))
             {
-                string groupTitle=group.Key==0?T("来看商品","Merchandise buyers"):group.Key==1?T("暗灯来客","Dark lamp visitors"):T("应邀来访","Special invitations");
-                Label(Child(people,"Group"),groupTitle);
-                foreach(var visitor in group) Checkbox(people,selectedPeople,visitor.Id,Person(visitor));
+                var members=group.ToArray();
+                string key=group.Key;
+                string name=T(members[0].ChineseNote,members[0].EnglishNote);
+                TMPro.TextMeshProUGUI caption=null;
+                string Title()
+                {
+                    int count=members.Count(v=>selectedPeople.Contains(v.Id));
+                    return count==0?name:name+" ("+count+")";
+                }
+                var content=Foldout(people,name,expandedGroups.Contains(key),expanded=>{
+                    if(expanded) expandedGroups.Add(key); else expandedGroups.Remove(key);
+                },true,out caption);
+                foreach(var visitor in members)
+                    Checkbox(content,visitor.Id,Person(visitor),()=>caption.text=Title());
+                caption.text=Title();
             }
             ActionRow(suggestions,T("查看建议","Check stock"),Refresh);
-            result=Label(Child(suggestions,"Advice"),T("请勾选想邀请的人，可以多选。","Select one or more people to invite."));
+            result=Label(Child(suggestions,"Advice"),T("勾选想招待的买家，再点“查看建议”按库存规划陈列。","Select the buyers you want, then check stock to plan your display."));
             UnityEngine.UI.LayoutRebuilder.ForceRebuildLayoutImmediate(body);
             scroll.verticalNormalizedPosition=1;
         }
-        void Checkbox(RectTransform parent,HashSet<string> selected,string id,string name)
+        void Checkbox(RectTransform parent,string id,string name,Action changed)
         {
             var rect=Child(parent,name);
             var background=rect.gameObject.AddComponent<UnityEngine.UI.Image>();
@@ -205,12 +283,13 @@ namespace CleanDisplay
             label.alignment=TMPro.TextAlignmentOptions.MidlineLeft;
             var element=rect.gameObject.AddComponent<UnityEngine.UI.LayoutElement>();
             element.minHeight=Mathf.Max(24,hostText.fontSize*2.2f);
-            toggle.isOn=selected.Contains(id);
+            toggle.isOn=selectedPeople.Contains(id);
             void Caption(bool on)=>label.text=(on?"[✓] ":"[  ] ")+name;
             Caption(toggle.isOn);
             toggle.onValueChanged.AddListener(on=>{
-                if(on) selected.Add(id); else selected.Remove(id);
+                if(on) selectedPeople.Add(id); else selectedPeople.Remove(id);
                 Caption(on);
+                changed();
                 if(result!=null) result.text=T("点“查看建议”按当前选择重新规划。","Check stock for your new selection.");
             });
         }
@@ -227,7 +306,7 @@ namespace CleanDisplay
             section=null; result=null; owner=null;
         }
 
-        void OnDestroy()=>Detach();
+        void OnDisable()=>Detach();
         static List<int[]> CabinetPositions(GameGridInventory grid,GameItem item,bool keep,int width,int height,List<GameItem> original)
         {
             var options=new List<int[]>();
@@ -266,9 +345,17 @@ namespace CleanDisplay
             }
             return options;
         }
+        string TierHint(Visitor v,int slots)
+        {
+            string rank=T("先让这类商品在展示柜的类别排名里进入前"+slots+"名。","First rank this category within the top "+slots+" in the display case. ");
+            if(v.Tier==1) return rank+T("该类商品当前价值合计要低于145，店铺吸引力也要低于400，否则来的是更高档买家。","Keep its current value total under 145 and shop appeal under 400, or a higher-tier buyer comes instead.");
+            if(v.Tier==2) return rank+T("该类商品当前价值合计要达到145（店铺吸引力达到400也行），同时不能达到高档条件。","Its current value total must reach 145 (or shop appeal 400) without meeting the top-tier condition.");
+            return rank+T("该类商品当前价值合计要达到350（日用品300），并且已到第14天。","Its current value total must reach 350 (300 for household goods), and it must be day 14 or later.");
+        }
         string Plan()
         {
-            if(selectedPeople.Count==0) return T("请先勾选想邀请的人。","Select someone to invite first.");
+            var picked=Visitor.All.Where(v=>v.IsShoppingTarget && selectedPeople.Contains(v.Id)).ToArray();
+            if(picked.Length==0) return T("请先勾选想招待的买家。","Select a buyer first.");
             var entry=EmporiumEntry.Instance;
             var grid=entry.showcaseElement;
             var shape=grid.inventoryShape;
@@ -283,12 +370,31 @@ namespace CleanDisplay
             var original=grid.childItems.ToList();
             var machines=new Dictionary<GameItem,string>();
             var waters=new List<GameItem>();
+            int optionalCells=0;
+            int ReserveCells(GameItem item)
+            {
+                var blocked=item.modifiedShape;
+                if(blocked==null) throw new InvalidOperationException();
+                int count=0;
+                for(int y=0;y<height;y++) for(int x=0;x<width;x++)
+                {
+                    if(!cells[x,y] || !blocked.Intersects(shape.minX+x,shape.minY+y)) continue;
+                    cells[x,y]=false;
+                    count++;
+                }
+                return count;
+            }
             void Read(GameGridInventory inventory,bool displayed)
             {
                 if(inventory==null) return;
                 foreach(var item in inventory.childItems)
                 {
                     if(item==null || !known.Add(item)) continue;
+                    if(Planner.IsOptionalDisplayItem(item.identifier))
+                    {
+                        if(displayed) optionalCells+=ReserveCells(item);
+                        continue;
+                    }
                     if(!displayed && (!GeneralHelper.IsItemEffectivelyOwned(item))) continue;
                     bool stolen=StolenHelper.IsStolenItem(item);
                     int restricted=PermitHelper.IsCoveredType(item,"FIREARM")?ContrabandHelper.GetRestrictedLevel(item):0;
@@ -298,10 +404,7 @@ namespace CleanDisplay
                         if(displayed){
                             string name=Planner.DisplayName(item.GetDisplayName(true),item.identifier,T("这件商品","this item"));
                             if(item.MaxNumRemove()<=0){
-                                var blocked=item.modifiedShape;
-                                if(blocked==null) throw new InvalidOperationException();
-                                for(int y=0;y<height;y++) for(int x=0;x<width;x++)
-                                    if(blocked.Intersects(shape.minX+x,shape.minY+y)) cells[x,y]=false;
+                                ReserveCells(item);
                                 unsafeDisplay.Add(T("「"+name+"」暂时不能取下，它占的格子已扣除。",name+" cannot be removed. Its cells are reserved."));
                                 continue;
                             }
@@ -345,8 +448,7 @@ namespace CleanDisplay
                         for(int y=0;y<size.globalHeight;y++) for(int x=0;x<size.globalWidth;x++)
                             mask[x,y]=size.Intersects(size.minX+x,size.minY+y);
                     }
-                    stock.Add(new Stock{Id=item.identifier,Certificate=AppraisalRankHelper.IsCertificate(item),
-                        LampTarget=item.identifier=="black_lamp"?BlackLampHelper.GetTarget(item):null,Name=Planner.DisplayName(item.GetDisplayName(true),item.identifier,T("未命名商品","unnamed item")),Footprint=mask,
+                    stock.Add(new Stock{Id=item.identifier,Name=Planner.DisplayName(item.GetDisplayName(true),item.identifier,T("未命名商品","unnamed item")),Footprint=mask,
                         Origin=source,FixedInCase=fixedInCase,Positions=new Lazy<List<int[]>>(()=>CabinetPositions(grid,item,displayed,width,height,original)),Tags=tags,WaterVotes=water.Select(w=>w==WaterFeatureHelper.PURE_WATER_DISPLAY?"pure":w==WaterFeatureHelper.HIGH_QUALITY_WATER_DISPLAY?"fine":w).ToArray(),
                         Rank=(int)item.GetNegociatedValue(),Value=(int)item.GetCurrentValue(false,true,true,false,0),
                         Width=size?.globalWidth??0,Height=size?.globalHeight??0,Displayed=displayed});
@@ -355,27 +457,24 @@ namespace CleanDisplay
             Read(grid,true);Read(entry.backInvinvElement,false);
             var store=PlayerStore.Instance;
             int day=StoreStation.Instance.dayCounter;
-            var state=new InvitationState{BlackMarket=StoreReputation.GetBMReputation()};
+            var state=new InvitationState();
             var reasons=new Dictionary<string,string>();
             void Block(Visitor visitor,string reason){state.Blocked.Add(visitor.Id);reasons[visitor.Id]=reason;}
-            var picked=Visitor.All.Where(v=>selectedPeople.Contains(v.Id)).ToArray();
-            var waterSchedule=new[]{"honestBadWaterSeller","waterCompany","waterSellerScav","honestBadWaterSeller","waterHishonestSellerScav","waterCompany","waterSellerScav"};
+            int normalSlots=store.storeClientManager.GetNormalCustomerCount();
+            int appeal=store.GetCurrentStoreAttractiveness();
+            int merchandiseSlots=store.GetShowcaseTypeVisitorCount();
             foreach(var v in picked)
             {
                 if(v.Route=="luxury" && (!StoreReputation.IsPerkUnlocked("UL_DISCERNING_TASTE") || !store.skipIntro && day<14 ||
                     ShowcaseHelper.GetDiscerningShopperCooldownLeft()>1 || StoreReputationPerk.GetDiscerningTasteChance()<=0))
                     Block(v,T("先解锁挑选奢侈品的声望特长，并等到可以再次招待这位客人。","Unlock the luxury shopping perk and wait until this visitor is available."));
-                if(v.Route=="sign_water" && v.Id!=(NetworkUpgrade.IsWaterTraderUnlocked()?waterSchedule[(day%7+7)%7]:"honestBadWaterSeller"))
-                    Block(v,T("今天的饮水灯牌会招来另一位供货人。","The water sign invites a different supplier today."));
-                if((v.Id.StartsWith("thiefGeneric") && state.BlackMarket<=0) ||
-                    (v.Id.StartsWith("scavGeneric") && StoreReputation.GetLLReputation()<=-25))
-                    Block(v,T("目前的声望不足以招来这位供货人。","Your current reputation does not attract this supplier."));
-                if(v.Route.StartsWith("permit_gun_") && ShowcaseHelper.GetGunBuyerChance(v.Route.Last()-'1')<=0 ||
-                    v.Route=="certificate" && AppraisalRankHelper.GetAttractionChance()<=0)
-                    Block(v,T("目前即使展示证件，这位客人也不会应邀。","This visitor cannot respond to the certificate at present."));
+                if(v.IsGunBuyer && ShowcaseHelper.GetGunBuyerChance(v.Route.Last()-'1')<=0)
+                    Block(v,T("目前即使展示对应的枪械许可证，这位买家也不会来订购。","This buyer cannot place an order even if the matching firearms permit is displayed."));
+                else if(v.IsGunBuyer && normalSlots<=0)
+                    Block(v,T("今天没有普通顾客名额。枪械订购者要占用普通顾客名额。","There is no normal customer slot today. Gun orders use one."));
             }
-            var result=VisitorPlanner.Plan(stock,selectedPeople,state,store.GetShowcaseTypeVisitorCount(),day,
-                store.GetCurrentStoreAttractiveness(),!store.skipIntro,width,height,cells);
+            var result=VisitorPlanner.Plan(stock,picked.Select(v=>v.Id),state,merchandiseSlots,day,
+                appeal,!store.skipIntro,width,height,cells,normalSlots);
             var before=stock.Where(s=>s.Displayed).ToList();
             var add=result.Items.Except(before).ToList();
             var remove=before.Except(result.Items).ToList();
@@ -383,30 +482,32 @@ namespace CleanDisplay
             advice.AddRange(Planner.Moves(remove,false,Planner.Chinese(locale)));
             advice.AddRange(Planner.Moves(add,true,Planner.Chinese(locale)));
             if(result.Moves==0 && unsafeDisplay.Count==0 && result.Coverage>0) advice.Add(T("无需调整当前陈列。","Keep the current display."));
-            int total=cells.Cast<bool>().Count(cell=>cell);
-            int used=result.Items.Sum(item=>item.Area);
+            int total=cells.Cast<bool>().Count(cell=>cell)+optionalCells;
+            int used=result.Items.Sum(item=>item.Area)+optionalCells;
             advice.Add(T("按建议摆放后占用"+used+"格，还剩"+(total-used)+"格。","This arrangement uses "+used+" cells and leaves "+(total-used)+" free."));
-            foreach(var change in result.LampChanges)
-            {
-                string who=Person(picked.First(v=>v.Id==change.Target));
-                advice.Add(T("把一盏「"+change.Lamp.Name+"」的邀请对象切换为："+who+"。","Set one "+change.Lamp.Name+" to invite "+who+"."));
-            }
             foreach(var v in picked)
             {
                 string who=Person(v);
-                if(result.People.Contains(v.Id)) advice.Add(T("可能来访："+who+"。","Possible visitor: "+who+"."));
+                if(result.People.Contains(v.Id))
+                {
+                    int chance=v.Tier>0?Planner.PickChance(v.PoolSize,result.Buyers.Count(b=>v.Uses(b.Type) && b.Tier==v.Tier)):
+                        v.IsGunBuyer?ShowcaseHelper.GetGunBuyerChance(v.Route.Last()-'1'):
+                        v.Route=="luxury"?Math.Min(100,StoreReputationPerk.GetDiscerningTasteChance()):0;
+                    advice.Add(chance>0?T("可能来访："+who+"，本次开门约"+chance+"%。","Possible visitor: "+who+", about "+chance+"% this opening."):
+                        T("可能来访："+who+"。","Possible visitor: "+who+"."));
+                }
                 else if(reasons.TryGetValue(v.Id,out var reason)) advice.Add(who+" — "+reason);
-                else if(v.Route=="black_lamp") advice.Add(who+" — "+T("这套摆法没有可用于邀请此人的暗灯。","No available lamp in this arrangement can invite this person."));
                 else if(v.Route=="luxury" && !stock.Any(s=>s.Tags.Contains("LUXURY_ITEM")))
                     advice.Add(who+" — "+T("先准备一件可以安全展示的奢侈品。","Find a luxury item you can safely display."));
-                else if(v.Route=="certificate" && !stock.Any(s=>s.Certificate))
-                    advice.Add(who+" — "+T("请先准备鉴定证书。","Get an appraisal certificate first."));
+                else if(v.IsGunBuyer && !stock.Any(s=>s.Id==v.Route))
+                    advice.Add(who+" — "+T("先准备对应的枪械许可证。","Get the matching firearms permit first."));
+                else if(v.Tier>0) advice.Add(who+" — "+TierHint(v,merchandiseSlots));
                 else advice.Add(who+" — "+T("用当前库存和格位，暂未找到能兼顾此人的摆法。","No arrangement found for this person with the current stock and space."));
             }
+            if(picked.Count(v=>v.IsGunBuyer && result.People.Contains(v.Id))>Math.Max(0,normalSlots))
+                advice.Add(T("今天只有"+Math.Max(0,normalSlots)+"个普通顾客名额，枪械订购者按顺序掷骰，名额用完后面的就不会来。","Only "+Math.Max(0,normalSlots)+" normal customer slot(s) today. Gun orders roll in order and later ones are skipped once the slots are used."));
             if(result.People.Count>result.Coverage)
                 advice.Add(T("这些人共用部分名额，一次开门最多能兼顾其中"+result.Coverage+"位。","Some visitors share a slot. At most "+result.Coverage+" of these people can respond together."));
-            if(picked.Any(v=>v.Route.StartsWith("sign_") && result.People.Contains(v.Id)))
-                advice.Add(T("灯牌能招来对应的供货人；如果这次开门的人选已经定下，换摆法后要等下次再看。","Signs invite suppliers. If this opening’s supplier has already been picked, check again next time."));
             if(picked.Any(v=>v.Tier>0 && !result.People.Contains(v.Id)))
             {
                 if(store.GetCurrentStoreAttractiveness()<100) advice.Add(T("先把店铺吸引力提高到100。","Raise shop appeal to 100 first."));

@@ -4,9 +4,20 @@
     <LangVersion>latest</LangVersion>
     <AssemblyName>CleanDisplay</AssemblyName>
     <RootNamespace>CleanDisplay</RootNamespace>
+    <DefaultItemExcludes>$(DefaultItemExcludes);bin/**;obj/**</DefaultItemExcludes>
     <GameDir Condition="'$(GameDir)' == ''">$(PROBABLY_STOLEN_DIR)</GameDir>
     <GameManagedDir Condition="'$(GameDir)' != ''">$([System.IO.Path]::Combine('$(GameDir)', 'Probably Stolen_Data', 'Managed'))</GameManagedDir>
   </PropertyGroup>
+
+  <PropertyGroup Condition="'$(CleanDisplayDevHost)' == 'true'">
+    <DefineConstants>$(DefineConstants);CLEAN_DISPLAY_DEV_HOST</DefineConstants>
+  </PropertyGroup>
+  <ItemGroup Condition="'$(CleanDisplayDevHost)' != 'true'">
+    <Compile Remove="DevReloadHost.cs" />
+  </ItemGroup>
+  <ItemGroup Condition="'$(CleanDisplayHotPayload)' == 'true'">
+    <Compile Remove="ModEntry.cs" />
+  </ItemGroup>
 
   <ItemGroup>
     <Reference Include="Assembly-CSharp" Condition="'$(GameManagedDir)' != ''">

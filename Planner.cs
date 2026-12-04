@@ -34,11 +34,16 @@ namespace CleanDisplay
 
     public static class Planner
     {
+        public static bool IsOptionalDisplayItem(string id)=>id=="black_lamp" || id=="cert4" || id=="scav_token";
         public static bool Exclude(bool stolen,bool contraband,int restricted=0,bool covered=false)
             =>stolen || contraband || (restricted>0 && !covered);
         public static bool CanSuggestLabel(bool hasTool,bool acceptsTarget,bool editable,bool offersPure)
             =>hasTool && acceptsTarget && editable && offersPure;
         public static bool StackColumns(float width,float textSize)=>width<Math.Max(1,textSize)*22;
+        // The game picks one id per ranked category slot from the tier's pool (RNG.GetRandomIntExculsive),
+        // so a specific visitor is reached with 1-(1-1/pool)^slots when several slots share the pool.
+        public static int PickChance(int pool,int slots)
+            =>pool<=0 || slots<=0?0:(int)Math.Round(100*(1-Math.Pow(1-1.0/pool,slots)));
         public static bool Chinese(string locale)=>(locale??"").StartsWith("zh",StringComparison.OrdinalIgnoreCase);
         public static string DisplayName(string name,string key,string fallback)
         {

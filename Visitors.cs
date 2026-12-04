@@ -69,6 +69,9 @@ namespace CleanDisplay
             new Visitor("ul_gun_buyer","name_upper_level_citizen","permit_gun_3",0,"订购枪械","gun order"),
             new Visitor("ul_gun_seller","name_upper_level_citizen","sign_firearm_heavy",0,"出售枪械","gun supplier"),
         };
+        public bool IsGunBuyer=>Route.StartsWith("permit_gun_",StringComparison.Ordinal);
+        public bool IsShoppingTarget=>Tier>0 || Route=="luxury" || IsGunBuyer;
+        public int PoolSize=>Tier>0?All.Count(v=>v.Route==Route && v.Tier==Tier):1;
         public bool Uses(string type)=>Route==type || Route=="WEAPON" && (type=="ARMOR" || type=="AMMUNITION")
             || Route=="MATERIAL" && (type=="TOOL" || type=="MODULE");
     }
@@ -86,7 +89,7 @@ namespace CleanDisplay
             Math.Min(95,Math.Max(0,count*(id=="foodThief"?30:id=="pettyThief"?20:10)+rep/2));
 
         public static Layout Plan(List<Stock> stock,IEnumerable<string> ids,InvitationState state,
-            int slots,int day,int appeal,bool intro,int width,int height,bool[,] cells=null)
+            int slots,int day,int appeal,bool intro,int width,int height,bool[,] cells=null,int normalSlots=int.MaxValue)
         {
             var requested=new HashSet<string>(ids);
             var selected=Visitor.All.Where(v=>requested.Contains(v.Id)).ToArray();
@@ -134,9 +137,13 @@ namespace CleanDisplay
                 var reachedPeople=selected.Where(v=>layout.People.Contains(v.Id)).ToArray();
                 layout.Coverage=reachedPeople.Where(v=>v.Tier>0).GroupBy(v=>(v.Route,v.Tier))
                     .Sum(group=>Math.Min(group.Count(),layout.Buyers.Count(b=>group.First().Uses(b.Type) && b.Tier==group.Key.Tier)));
-                layout.Coverage+=reachedPeople.Where(v=>v.Tier==0)
+                // Luxury shoppers come from the reputation perk. Every other display-triggered visitor
+                // (gun orders, lamps, signs, tokens) is rolled in HandleNormalClient and uses a normal slot.
+                layout.Coverage+=reachedPeople.Count(v=>v.Route=="luxury");
+                int ordinary=reachedPeople.Where(v=>v.Tier==0 && v.Route!="luxury")
                     .Select(v=>v.Route=="black_lamp"?v.Id:v.Route).Distinct().Count();
-                layout.Matches=layout.People.Count;
+                layout.Coverage+=Math.Min(ordinary,Math.Max(0,normalSlots));
+                layout.Matches=layout.People.Count-Math.Max(0,ordinary-Math.Max(0,normalSlots));
                 layout.Moves+=layout.LampChanges.Count;
             }
             return Planner.Search(stock,slots,day,appeal,intro,Empty,Empty,width,height,cells,Score);

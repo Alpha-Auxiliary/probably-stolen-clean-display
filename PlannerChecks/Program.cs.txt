@@ -114,9 +114,29 @@ class Tests
         Check(People(new List<Stock>{luxury},"ulDiscerningShopper").Coverage==0,"luxury cooldown blocks invitation");
         var paper=S("OTHER",0,0,false); paper.Certificate=true;
         Check(People(new List<Stock>{paper},"scavAppraisalRandom").Coverage==1,"appraisal certificate");
+        Check(new[]{"black_lamp","cert4","scav_token"}.All(Planner.IsOptionalDisplayItem) &&
+            new[]{"cert3","permit_gun_2","FOOD"}.All(id=>!Planner.IsOptionalDisplayItem(id)),"only designated special items are excluded from shopping advice");
         var permit=S("OTHER",0,0,false); permit.Id="permit_gun_2";
         var gunPlan=People(new List<Stock>{permit},"merc_gun_buyer","merc_gun_seller");
         Check(gunPlan.People.SetEquals(new[]{"merc_gun_buyer"}),"same-name gun seller needs a different invitation");
+        var shoppingTargets=Visitor.All.Where(v=>v.IsShoppingTarget).ToArray();
+        Check(shoppingTargets.Length==34 && shoppingTargets.Count(v=>v.Tier>0)==30 &&
+            shoppingTargets.Where(v=>v.Tier==0).Select(v=>v.Id).ToHashSet().SetEquals(new[]{
+                "ulDiscerningShopper","ll_gun_buyer","merc_gun_buyer","ul_gun_buyer"}),"shopping list includes only merchandise and special buyers");
+        var mixedBuyers=VisitorPlanner.Plan(new List<Stock>{basicFood,permit},new[]{"spacerFoodI","merc_gun_buyer"},
+            invitations,1,14,100,false,2,1);
+        Check(mixedBuyers.Coverage==2 && mixedBuyers.Items.Count==2,"permit buyer shares cabinet space without consuming the merchandise slot");
+        var permitLow=S("OTHER",0,0,false); permitLow.Id="permit_gun_1";
+        var twoOrders=VisitorPlanner.Plan(new List<Stock>{permitLow,permit},new[]{"ll_gun_buyer","merc_gun_buyer"},invitations,1,14,100,false,2,1,null,1);
+        Check(twoOrders.Coverage==1 && twoOrders.Matches==1 && twoOrders.Items.Count==1,"gun orders share the normal customer slots");
+        var noSlot=VisitorPlanner.Plan(new List<Stock>{permit},new[]{"merc_gun_buyer"},invitations,1,14,100,false,2,1,null,0);
+        Check(noSlot.Coverage==0,"no normal slot means no gun order");
+        invitations.Blocked.Remove("ulDiscerningShopper");
+        var luxuryAndGun=VisitorPlanner.Plan(new List<Stock>{luxury,permit},new[]{"ulDiscerningShopper","merc_gun_buyer"},invitations,1,14,100,false,2,1,null,0);
+        Check(luxuryAndGun.Coverage==1,"luxury shopper does not use a normal slot");
+        Check(Planner.PickChance(3,1)==33 && Planner.PickChance(3,2)==56 && Planner.PickChance(1,1)==100 && Planner.PickChance(2,0)==0,"specific visitor chance from shared pool");
+        Func<string,Visitor> Who=id=>Visitor.All.Single(v=>v.Id==id);
+        Check(Who("spacerFoodI").PoolSize==3 && Who("thirstySpacer").PoolSize==2 && Who("privateChef").PoolSize==1,"buyer pool sizes");
         var lampAndFood=People(new List<Stock>{lampA,basicFood},"foodThief","spacerFoodI");
         Check(lampAndFood.Coverage==2 && lampAndFood.Items.Count==2,"ordinary and lamp invitations share physical space");
     }
