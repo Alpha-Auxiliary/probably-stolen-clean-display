@@ -1,14 +1,15 @@
 # Clean Display | 深空当铺陈列规划
 
-Clean Display 是《深空当铺》（Probably Stolen）的 C# Mod。它在游戏原有的「顾客群体」窗口里加入陈列规划：开门前勾选你想吸引的具体买家，Mod 会根据当前展示柜和后舱库存，建议哪些物品该摆上或取下。**它只给建议，不会替你搬货，也不保证某个买家一定出现。**
+Clean Display 是《深空当铺》（Probably Stolen）的 C# Mod。它在原版「顾客群体」窗口里加入陈列规划。勾选想吸引的买家后，可以预览建议或自动调整展柜。实际来访仍取决于原版的名额与概率。
 
-> **English:** Clean Display is a native C# mod for *Probably Stolen*. Select your target shoppers in the game's existing customer panel and get actionable display suggestions based on your inventory and available space. It never moves items for you.
+> **English** — Clean Display is a native C# mod for *Probably Stolen*. Select target shoppers in the game's customer panel to preview a display plan, stock the case automatically, or return display items to rear storage.
 
 ## 怎么用
 
 1. 开门前，打开展示柜旁的「顾客群体」窗口。
-2. 在「想让谁来购物？」中勾选一个或多个买家，再点「查看建议」。
-3. 按提示手动调整陈列。更换库存或贴好标签后，再计算一次。
+2. 在「想让谁来购物？」中勾选一个或多个买家。「查看建议」会预览方案和上次搬运记录。
+3. 点「自动上架」，按当前库存从后舱仓库、台面和可取用容器搬入展品，需要让位的物品会退回后舱仓库。更换库存或贴好标签后，可以重新计算。
+4. 点「清空展柜」，把可搬动的自有展品退回后舱仓库。固定物品留在原位。搬运按整件或整叠执行，若空间不足或游戏拒绝搬运，模组会停止并尝试恢复已移动的物品。
 
 - 买家可以多选：普通商品买家按购物类别折叠，奢侈品买家和枪械订购者也在列表里。
 - 建议会考虑留用物品、剩余格位及新增物品的形状和方向。招客效果相同时，优先少占格，再减少搬动。

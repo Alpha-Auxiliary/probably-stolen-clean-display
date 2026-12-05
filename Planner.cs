@@ -175,7 +175,7 @@ namespace CleanDisplay
             }
         }
 
-        public static bool Fits(List<Stock> items,int width,int height,bool[,] cells)
+        public static bool Fits(List<Stock> items,int width,int height,bool[,] cells,Dictionary<Stock,int[]> placements=null)
         {
             var free=cells==null?new bool[width,height]:(bool[,])cells.Clone();
             if(cells==null) for(int y=0;y<height;y++) for(int x=0;x<width;x++) free[x,y]=true;
@@ -204,7 +204,11 @@ namespace CleanDisplay
                     if(--budget<0) break;
                     if(points.Length==0 || points.Any(n=>n<0 || n>=width*height || !free[n%width,n/width])) continue;
                     foreach(int n in points) free[n%width,n/width]=false;
-                    if(Place(index+1)) return true;
+                    if(Place(index+1))
+                    {
+                        if(placements!=null) placements[ordered[index]]=points;
+                        return true;
+                    }
                     foreach(int n in points) free[n%width,n/width]=true;
                 }
                 return false;

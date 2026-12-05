@@ -61,6 +61,14 @@ class Tests
         var rotated=S("TOOL",2,2,false);rotated.Width=2;
         rotated.Positions=new Lazy<List<int[]>>(()=>new List<int[]>{new[]{0,2}});
         Check(Planner.Fits(new List<Stock>{pinned,rotated},2,2,null),"native approved vertical candidate fits");
+        var firstPlacement=S("FOOD",2,2,false); firstPlacement.Width=2;
+        firstPlacement.Positions=new Lazy<List<int[]>>(()=>new List<int[]>{new[]{0,1},new[]{1,2}});
+        var lastPlacement=S("FOOD",2,2,false);
+        lastPlacement.Positions=new Lazy<List<int[]>>(()=>new List<int[]>{new[]{0}});
+        var placements=new Dictionary<Stock,int[]>();
+        Check(Planner.Fits(new List<Stock>{firstPlacement,lastPlacement},3,1,null,placements) &&
+            placements[firstPlacement].SequenceEqual(new[]{1,2}) && placements[lastPlacement].SequenceEqual(new[]{0}),
+            "automatic stocking uses the successful placements after backtracking");
         var hole=S("MODULE",2,2,false);
         hole.Positions=new Lazy<List<int[]>>(()=>new List<int[]>{new[]{0,2,3}});
         Check(Planner.Fits(new List<Stock>{pinned,hole},2,2,null),"irregular shape leaves occupied hole intact");

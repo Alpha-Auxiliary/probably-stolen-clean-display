@@ -30,7 +30,9 @@ namespace CleanDisplay
             return name.Length==0?note:name+" · "+note;
         }
         RectTransform section;
-        TMPro.TextMeshProUGUI hostText,result;
+        TMPro.TextMeshProUGUI hostText,result,peopleHeading;
+        string lastStockingLog;
+        readonly Dictionary<string,UnityEngine.UI.Toggle> toggles=new Dictionary<string,UnityEngine.UI.Toggle>();
         readonly List<Action> restore=new List<Action>();
 
         void LateUpdate()
@@ -165,7 +167,6 @@ namespace CleanDisplay
             Apply();
             return content;
         }
-
         static Bounds BoundsIn(RectTransform root,RectTransform rect)
         {
             var corners=new Vector3[4];
@@ -189,6 +190,7 @@ namespace CleanDisplay
             });
             rect.SetParent(parent,false);
         }
+
 
         void Mount(RectTransform root,ClienteleUIManager manager)
         {
@@ -266,8 +268,23 @@ namespace CleanDisplay
                     Checkbox(content,visitor.Id,Person(visitor),()=>caption.text=Title());
                 caption.text=Title();
             }
-            ActionRow(suggestions,T("查看建议","Check stock"),Refresh);
-            result=Label(Child(suggestions,"Advice"),T("勾选想招待的买家，再点“查看建议”按库存规划陈列。","Select the buyers you want, then check stock to plan your display."));
+            peopleHeading=people.Find("Heading").GetComponent<TMPro.TextMeshProUGUI>();
+            UpdateHeading();
+            RectTransform ButtonGroup(string name)
+            {
+                var row=Child(suggestions,name);
+                var layout=row.gameObject.AddComponent<UnityEngine.UI.HorizontalLayoutGroup>();
+                layout.childControlWidth=layout.childControlHeight=true;
+                layout.childForceExpandWidth=true; layout.childForceExpandHeight=false; layout.spacing=4;
+                return row;
+            }
+            var planButtons=ButtonGroup("PlanButtons");
+            ActionRow(planButtons,T("自动上架","Stock"),()=>Refresh(true));
+            ActionRow(planButtons,T("查看建议","Preview"),()=>Refresh(false));
+            var clearButtons=ButtonGroup("ClearButtons");
+            ActionRow(clearButtons,T("清空选择","Clear selection"),ClearSelection);
+            ActionRow(clearButtons,T("清空展柜","Empty display"),ClearShowcase);
+            result=Label(Child(suggestions,"Advice"),T("勾选买家后，可以查看建议或自动上架。","Select buyers to preview suggestions or stock the display case."));
             UnityEngine.UI.LayoutRebuilder.ForceRebuildLayoutImmediate(body);
             scroll.verticalNormalizedPosition=1;
         }
@@ -284,33 +301,108 @@ namespace CleanDisplay
             var element=rect.gameObject.AddComponent<UnityEngine.UI.LayoutElement>();
             element.minHeight=Mathf.Max(24,hostText.fontSize*2.2f);
             toggle.isOn=selectedPeople.Contains(id);
+            toggles[id]=toggle;
             void Caption(bool on)=>label.text=(on?"[✓] ":"[  ] ")+name;
             Caption(toggle.isOn);
             toggle.onValueChanged.AddListener(on=>{
                 if(on) selectedPeople.Add(id); else selectedPeople.Remove(id);
                 Caption(on);
                 changed();
-                if(result!=null) result.text=T("点“查看建议”按当前选择重新规划。","Check stock for your new selection.");
+                UpdateHeading();
+                if(result!=null) result.text=T("买家选择已更新，可以查看建议或自动上架。","Selection updated. Preview suggestions or stock the display case.");
             });
         }
-        void Refresh()
+        void UpdateHeading()
         {
-            try { result.text=Plan(); }
-            catch(Exception){result.text=T("暂时读不到库存，请稍后再试。","Try again once your stock is ready.");}
+            if(peopleHeading==null) return;
+            string title=T("想让谁来购物？","Who would you like to shop here?");
+            peopleHeading.text=selectedPeople.Count==0?title:title+T("  已选 "+selectedPeople.Count+" 位","  ("+selectedPeople.Count+" selected)");
+        }
+        void ClearSelection()
+        {
+            foreach(var toggle in toggles.Values) if(toggle!=null && toggle.isOn) toggle.isOn=false;
+            selectedPeople.Clear();
+            UpdateHeading();
+            if(result!=null) result.text=T("已清空选择。","Selection cleared.");
+        }
+        void ClearShowcase()
+        {
+            if(ItemMouseDragHandler.current!=null && ItemMouseDragHandler.current.IsDraggingItem)
+            {
+                result.text=T("请先放下正在拖动的物品。","Drop the item you are dragging first.");
+                return;
+            }
+            try { lastStockingLog=ReturnDisplayItems(); }
+            catch(Exception ex)
+            {
+                Debug.LogException(ex);
+                lastStockingLog=T("清空展柜失败，详情见游戏日志。","Could not empty the display. See the game log for details.");
+            }
+            result.text=lastStockingLog;
+        }
+        string ReturnDisplayItems()
+        {
+            var entry=EmporiumEntry.Instance;
+            var display=entry?.showcaseElement;
+            var storage=entry?.backInvinvElement;
+            if(display==null || storage==null || !GeneralHelper.MayPlayerInsertInto(storage))
+                return T("当前无法将展品退回后舱。","The display items cannot be returned to storage right now.");
+            var items=display.childItems.Where(item=>item!=null).ToArray();
+            if(items.Length==0) return T("展柜已经是空的。","The display is already empty.");
+
+            var moves=items.Where(item=>!ShowcaseTransfers.IsPinnedForTransfer(item) && GeneralHelper.IsItemEffectivelyOwned(item) &&
+                    item.modifiedShape!=null && item.unitCount>0 && item.MayRemove() && item.MaxNumRemove()>=item.unitCount)
+                .OrderByDescending(item=>item.modifiedShape.globalWidth*item.modifiedShape.globalHeight)
+                .Select(item=>new ShowcaseTransfers.Move(item,storage)).ToList();
+            int moved=moves.Count, left=items.Length-moved;
+            if(moved==0) return T("展柜里没有可搬动的物品。","There are no movable display items.");
+
+            bool success=ShowcaseTransfers.TryApply(moves,out bool restored);
+            try { ClienteleUIManager.Instance.RefreshUI(); }
+            catch(Exception ex) { Debug.LogException(ex); }
+            if(!success)
+                return restored?T("清空展柜已取消。后舱放不下或游戏拒绝搬运，物品已恢复原位。",
+                    "Emptying stopped. Storage was full or the game rejected a transfer. Items were restored."):
+                    T("清空展柜已停止，部分物品未能恢复原位。请检查展柜、后舱和游戏日志。",
+                    "Emptying stopped and some items could not be restored. Check the display, storage and game log.");
+            return T("已退回后舱 "+moved+" 件。","Returned to storage: "+moved+".")+
+                (left==0?"":T(" 另有 "+left+" 件固定或不可搬动的物品留在展柜。"," Left in the display (pinned or immovable): "+left+"."));
+        }
+        void Refresh(bool apply)
+        {
+            if(apply && ItemMouseDragHandler.current!=null && ItemMouseDragHandler.current.IsDraggingItem)
+            {
+                result.text=T("请先放下正在拖动的物品。","Drop the item you are dragging first.");
+                return;
+            }
+            string message,stockingLog=null;
+            try { message=Plan(apply,out stockingLog); }
+            catch(Exception ex)
+            {
+                Debug.LogException(ex);
+                message=T("暂时无法完成陈列规划，详情见游戏日志。","Could not finish display planning. See the game log for details.");
+            }
+            if(apply) lastStockingLog=stockingLog??message;
+            else if(lastStockingLog!=null) message=T("当前建议","Current suggestions")+"\n"+message+"\n\n"+
+                T("上次搬运记录","Last transfer")+"\n"+lastStockingLog;
+            result.text=message;
         }
         public void Detach()
         {
             for(int i=restore.Count-1;i>=0;i--) restore[i]();
             restore.Clear();
             if(section!=null){section.gameObject.SetActive(false); UnityEngine.Object.Destroy(section.gameObject);}
-            section=null; result=null; owner=null;
+            toggles.Clear();
+            section=null; result=null; peopleHeading=null; owner=null;
         }
 
         void OnDisable()=>Detach();
-        static List<int[]> CabinetPositions(GameGridInventory grid,GameItem item,bool keep,int width,int height,List<GameItem> original)
+        static List<int[]> CabinetPositions(GameGridInventory grid,GameItem item,bool keep,int width,int height,
+            List<GameItem> original,Dictionary<int[],GridShape> transforms)
         {
             var options=new List<int[]>();
             var seen=new HashSet<string>();
+            if(!keep && !grid.MayHaveValidInventorySlot(item)) return options;
             var shape=item.modifiedShape;
             if(shape==null) return options;
             var cabinet=grid.inventoryShape;
@@ -326,25 +418,17 @@ namespace CleanDisplay
                 if(seen.Contains(key)) return;
                 if(!keep && !grid.CheckShapePlacement(item,candidate,original)) return;
                 seen.Add(key);
-                options.Add(points.ToArray());
+                var occupied=points.ToArray();
+                options.Add(occupied);
+                if(!keep && transforms!=null) transforms[occupied]=new GridShapeBuilder(candidate).Build();
             }
             if(keep) Record(shape);
-            else
-            {
-                var candidate=new GridShapeBuilder(shape);
-                for(int flip=0;flip<2;flip++) for(int turn=0;turn<4;turn++)
-                {
-                    candidate.SetTransform(0,0,flip!=0,turn);
-                    for(int y=0;y+candidate.globalHeight<=height;y++)
-                    for(int x=0;x+candidate.globalWidth<=width;x++)
-                    {
-                        candidate.SetTransform(cabinet.minX+x,cabinet.minY+y,flip!=0,turn);
-                        Record(candidate);
-                    }
-                }
-            }
+            else foreach(var candidate in ShowcaseTransfers.CandidateShapes(shape,cabinet)) Record(candidate);
             return options;
         }
+        string MoveList(IEnumerable<Stock> items)=>string.Join(T("、",", "),items.GroupBy(item=>item.Name)
+            .Select(group=>group.Key+(group.Count()==1?"":" × "+group.Count())));
+
         string TierHint(Visitor v,int slots)
         {
             string rank=T("先让这类商品在展示柜的类别排名里进入前"+slots+"名。","First rank this category within the top "+slots+" in the display case. ");
@@ -352,12 +436,16 @@ namespace CleanDisplay
             if(v.Tier==2) return rank+T("该类商品当前价值合计要达到145（店铺吸引力达到400也行），同时不能达到高档条件。","Its current value total must reach 145 (or shop appeal 400) without meeting the top-tier condition.");
             return rank+T("该类商品当前价值合计要达到350（日用品300），并且已到第14天。","Its current value total must reach 350 (300 for household goods), and it must be day 14 or later.");
         }
-        string Plan()
+        string Plan(bool apply,out string stockingLog)
         {
+            stockingLog=null;
             var picked=Visitor.All.Where(v=>v.IsShoppingTarget && selectedPeople.Contains(v.Id)).ToArray();
             if(picked.Length==0) return T("请先勾选想招待的买家。","Select a buyer first.");
             var entry=EmporiumEntry.Instance;
             var grid=entry.showcaseElement;
+            var storage=entry.backInvinvElement;
+            if(apply && (storage==null || !GeneralHelper.MayPlayerInsertInto(grid)))
+                return T("当前无法搬动展示柜和后舱里的物品。","The display case or storage is unavailable for transfers.");
             var shape=grid.inventoryShape;
             int width=shape.globalWidth,height=shape.globalHeight;
             if(width<=0 || height<=0 || width>64 || height>64) return T("请稍后再试。展示柜还没准备好。","Try again once the display case is ready.");
@@ -368,9 +456,11 @@ namespace CleanDisplay
             var known=new HashSet<GameItem>();
             var unsafeDisplay=new List<string>();
             var original=grid.childItems.ToList();
+            var transforms=apply?new Dictionary<int[],GridShape>():null;
+            var gameItems=apply?new Dictionary<Stock,GameItem>():null;
             var machines=new Dictionary<GameItem,string>();
             var waters=new List<GameItem>();
-            int optionalCells=0;
+            int reservedDisplayCells=0;
             int ReserveCells(GameItem item)
             {
                 var blocked=item.modifiedShape;
@@ -384,18 +474,22 @@ namespace CleanDisplay
                 }
                 return count;
             }
-            void Read(GameGridInventory inventory,bool displayed)
+            void Read(IEnumerable<GameItem> items,bool displayed,string source)
             {
-                if(inventory==null) return;
-                foreach(var item in inventory.childItems)
+                foreach(var item in items)
                 {
                     if(item==null || !known.Add(item)) continue;
-                    if(Planner.IsOptionalDisplayItem(item.identifier))
+                    if(Planner.IsOptionalDisplayItem(item.identifier) || ItemPinHelper.IsPinned(item))
                     {
-                        if(displayed) optionalCells+=ReserveCells(item);
+                        if(displayed) reservedDisplayCells+=ReserveCells(item);
                         continue;
                     }
-                    if(!displayed && (!GeneralHelper.IsItemEffectivelyOwned(item))) continue;
+                    if(!displayed && !GeneralHelper.IsItemEffectivelyOwned(item)) continue;
+                    if(displayed && ShowcaseTransfers.IsPinnedForTransfer(item))
+                    {
+                        reservedDisplayCells+=ReserveCells(item);
+                        continue;
+                    }
                     bool stolen=StolenHelper.IsStolenItem(item);
                     int restricted=PermitHelper.IsCoveredType(item,"FIREARM")?ContrabandHelper.GetRestrictedLevel(item):0;
                     bool covered=restricted>0 && PermitHelper.HavePermit("FIREARM",restricted);
@@ -403,15 +497,29 @@ namespace CleanDisplay
                     {
                         if(displayed){
                             string name=Planner.DisplayName(item.GetDisplayName(true),item.identifier,T("这件商品","this item"));
-                            if(item.MaxNumRemove()<=0){
+                            if(apply || item.MaxNumRemove()<item.unitCount){
                                 ReserveCells(item);
-                                unsafeDisplay.Add(T("「"+name+"」暂时不能取下，它占的格子已扣除。",name+" cannot be removed. Its cells are reserved."));
+                                unsafeDisplay.Add(apply?T("自动上架会保留「"+name+"」的位置，请手动检查这件展品。","Automatic stocking left "+name+" in place. Check this item manually."):
+                                    T("「"+name+"」暂时不能完整取下，它占的格子已扣除。",name+" cannot be removed in full. Its cells are reserved."));
                                 continue;
                             }
                             unsafeDisplay.Add(stolen?T("请取下「"+name+"」。它还有赃物标记。","Remove "+name+" from the case. It is still marked as stolen."):
                                 T("请取下「"+name+"」。目前无法确认可以合法展示，摆在柜里可能引来检查。","Remove "+name+" from the case. It may draw an inspection. Check its restrictions before displaying it."));
                         }
                         continue;
+                    }
+                    if(!displayed && (item.parentInventory==null || item.parentInventory.IsRemoveLocked())) continue;
+                    if(!displayed && !LockHelper.IsCurrentlyLocked(item))
+                    {
+                        var contents=item.IsTag("TOOLBOX_TAG")
+                            ?ToolboxHelper.GetToolboxSlots(item).Take(ToolboxHelper.GetUnlockedSlots(item)).Select(slot=>slot.childItem).Where(child=>child!=null).ToList()
+                            :GraphUtils.FindChildrenType<GameItem>(item,child=>child.parentInventory is GameGridInventory,_=>false);
+                        if(contents.Count>0)
+                        {
+                            string container=Planner.DisplayName(item.GetDisplayName(true),item.identifier,T("容器","container"));
+                            Read(contents,false,T(source+"的「"+container+"」",container+" in "+source));
+                            continue;
+                        }
                     }
                     var tags=item.GetGameItemType().ToArray();
                     var water=new List<string>();
@@ -426,19 +534,9 @@ namespace CleanDisplay
                         if(tags.Contains("WATER_RATION") && (id==null || id.Length>0)) water.Add(WaterFeatureHelper.BASE_WATER_DISPLAY);
                     }
                     var size=item.modifiedShape;
-                    string source=displayed?T("展示柜","the display case"):T("后舱","storage");
                     if(item.IsTag("LABELER_TAG") && GeneralHelper.IsItemEffectivelyOwned(item)) machines[item]=source;
-                    if(!displayed && item.IsTag("TOOLBOX_TAG"))
-                    {
-                        string box=Planner.DisplayName(item.GetDisplayName(true),item.identifier,T("工具箱","toolbox"));
-                        foreach(var tool in Planner.AccessibleTools(new[]{item},
-                            toolItem=>GeneralHelper.IsItemEffectivelyOwned(toolItem) && !StolenHelper.IsStolenItem(toolItem) && !ContrabandHelper.IsContraband(toolItem),
-                            toolItem=>toolItem.IsTag("TOOLBOX_TAG"),
-                            toolItem=>ToolboxHelper.GetToolboxSlots(toolItem).Take(ToolboxHelper.GetUnlockedSlots(toolItem)).Select(slot=>slot.childItem),
-                            toolItem=>toolItem.IsTag("LABELER_TAG")))
-                            machines[tool]=T("后舱的「"+box+"」","the "+box+" in storage");
-                    }
-                    bool fixedInCase=item.MaxNumRemove()<=0;
+                    bool fixedInCase=!item.MayRemove() || item.MaxNumRemove()<item.unitCount ||
+                        (apply && !GeneralHelper.IsItemEffectivelyOwned(item));
                     if(!displayed && fixedInCase) continue;
                     if(displayed && (size==null || size.globalWidth<=0 || size.globalHeight<=0 || size.globalWidth>width || size.globalHeight>height))
                         throw new InvalidOperationException();
@@ -448,13 +546,18 @@ namespace CleanDisplay
                         for(int y=0;y<size.globalHeight;y++) for(int x=0;x<size.globalWidth;x++)
                             mask[x,y]=size.Intersects(size.minX+x,size.minY+y);
                     }
-                    stock.Add(new Stock{Id=item.identifier,Name=Planner.DisplayName(item.GetDisplayName(true),item.identifier,T("未命名商品","unnamed item")),Footprint=mask,
-                        Origin=source,FixedInCase=fixedInCase,Positions=new Lazy<List<int[]>>(()=>CabinetPositions(grid,item,displayed,width,height,original)),Tags=tags,WaterVotes=water.Select(w=>w==WaterFeatureHelper.PURE_WATER_DISPLAY?"pure":w==WaterFeatureHelper.HIGH_QUALITY_WATER_DISPLAY?"fine":w).ToArray(),
+                    var candidate=new Stock{Id=item.identifier,Name=Planner.DisplayName(item.GetDisplayName(true),item.identifier,T("未命名商品","unnamed item")),Footprint=mask,
+                        Origin=source,FixedInCase=fixedInCase,Positions=new Lazy<List<int[]>>(()=>CabinetPositions(grid,item,displayed,width,height,original,transforms)),Tags=tags,WaterVotes=water.Select(w=>w==WaterFeatureHelper.PURE_WATER_DISPLAY?"pure":w==WaterFeatureHelper.HIGH_QUALITY_WATER_DISPLAY?"fine":w).ToArray(),
                         Rank=(int)item.GetNegociatedValue(),Value=(int)item.GetCurrentValue(false,true,true,false,0),
-                        Width=size?.globalWidth??0,Height=size?.globalHeight??0,Displayed=displayed});
+                        Width=size?.globalWidth??0,Height=size?.globalHeight??0,Displayed=displayed};
+                    stock.Add(candidate);
+                    if(gameItems!=null) gameItems.Add(candidate,item);
                 }
             }
-            Read(grid,true);Read(entry.backInvinvElement,false);
+            Read(grid.childItems,true,T("展示柜","the display case"));
+            if(storage!=null) Read(storage.childItems,false,T("后舱仓库","rear storage"));
+            var counter=entry.backInvinvElementCounter;
+            if(counter!=null) Read(counter.childItems,false,T("后舱台面","the rear counter"));
             var store=PlayerStore.Instance;
             int day=StoreStation.Instance.dayCounter;
             var state=new InvitationState();
@@ -479,52 +582,92 @@ namespace CleanDisplay
             var add=result.Items.Except(before).ToList();
             var remove=before.Except(result.Items).ToList();
             var advice=new List<string>(unsafeDisplay);
-            advice.AddRange(Planner.Moves(remove,false,Planner.Chinese(locale)));
-            advice.AddRange(Planner.Moves(add,true,Planner.Chinese(locale)));
+            if(!apply)
+            {
+                if(remove.Count>0) advice.Add(T("退回后舱：","Return to storage: ")+MoveList(remove));
+                foreach(var source in add.GroupBy(item=>item.Origin))
+                    advice.Add(T("从"+source.Key+"上架：","Stock from "+source.Key+": ")+MoveList(source));
+            }
             if(result.Moves==0 && unsafeDisplay.Count==0 && result.Coverage>0) advice.Add(T("无需调整当前陈列。","Keep the current display."));
-            int total=cells.Cast<bool>().Count(cell=>cell)+optionalCells;
-            int used=result.Items.Sum(item=>item.Area)+optionalCells;
-            advice.Add(T("按建议摆放后占用"+used+"格，还剩"+(total-used)+"格。","This arrangement uses "+used+" cells and leaves "+(total-used)+" free."));
-            foreach(var v in picked)
+            int total=cells.Cast<bool>().Count(cell=>cell)+reservedDisplayCells;
+            int used=result.Items.Sum(item=>item.Area)+reservedDisplayCells;
+            advice.Add(T("剩余 "+(total-used)+" 格。",(total-used)+" cells free."));
+            const int visibleBuyers=3;
+            var possible=picked.Where(v=>result.People.Contains(v.Id)).ToArray();
+            var missing=picked.Where(v=>!result.People.Contains(v.Id)).ToArray();
+            string Estimate(Visitor v)
             {
-                string who=Person(v);
-                if(result.People.Contains(v.Id))
+                int chance=v.Tier>0?Planner.PickChance(v.PoolSize,result.Buyers.Count(b=>v.Uses(b.Type) && b.Tier==v.Tier)):
+                    v.IsGunBuyer?ShowcaseHelper.GetGunBuyerChance(v.Route.Last()-'1'):
+                    Math.Min(100,StoreReputationPerk.GetDiscerningTasteChance());
+                return Person(v)+(chance>0?" ("+chance+"%)":"");
+            }
+            if(possible.Length>0)
+            {
+                string names=string.Join(T("、",", "),possible.Take(visibleBuyers).Select(Estimate));
+                string more=possible.Length>visibleBuyers?T(" 等 "+possible.Length+" 位"," and "+(possible.Length-visibleBuyers)+" more"):"";
+                advice.Add(T("可能来访：","Possible buyers: ")+names+more);
+            }
+            if(missing.Length>0)
+            {
+                advice.Add(T("未覆盖："+missing.Length+" 位。","Not covered: "+missing.Length+"."));
+                var limits=new List<string>();
+                if(missing.Any(v=>reasons.ContainsKey(v.Id) && v.IsGunBuyer && normalSlots<=0))
+                    limits.Add(T("今天没有普通顾客名额","no normal customer slots"));
+                if(missing.Any(v=>reasons.ContainsKey(v.Id) && v.IsGunBuyer && normalSlots>0))
+                    limits.Add(T("部分枪械订购者当前不会来","some gun buyers are unavailable"));
+                if(missing.Any(v=>reasons.ContainsKey(v.Id) && v.Route=="luxury"))
+                    limits.Add(T("奢侈品买家条件未满足","luxury shopper requirements unmet"));
+                if(missing.Any(v=>v.Route=="luxury") && !stock.Any(s=>s.Tags.Contains("LUXURY_ITEM")))
+                    limits.Add(T("缺少可展示的奢侈品","no displayable luxury goods"));
+                if(missing.Any(v=>v.IsGunBuyer && !stock.Any(s=>s.Id==v.Route)))
+                    limits.Add(T("缺少对应枪械许可证","missing matching firearms permits"));
+                if(missing.Any(v=>v.Tier>0))
                 {
-                    int chance=v.Tier>0?Planner.PickChance(v.PoolSize,result.Buyers.Count(b=>v.Uses(b.Type) && b.Tier==v.Tier)):
-                        v.IsGunBuyer?ShowcaseHelper.GetGunBuyerChance(v.Route.Last()-'1'):
-                        v.Route=="luxury"?Math.Min(100,StoreReputationPerk.GetDiscerningTasteChance()):0;
-                    advice.Add(chance>0?T("可能来访："+who+"，本次开门约"+chance+"%。","Possible visitor: "+who+", about "+chance+"% this opening."):
-                        T("可能来访："+who+"。","Possible visitor: "+who+"."));
+                    if(appeal<100) limits.Add(T("吸引力需到 100","shop appeal must reach 100"));
+                    else if(!store.skipIntro && day==1 || merchandiseSlots==0) limits.Add(T("暂无商品买家名额","no merchandise buyer slots"));
+                    else if(day<14 && missing.Any(v=>v.Tier==3)) limits.Add(T("高档买家第 14 天起出现","top-tier buyers start on day 14"));
                 }
-                else if(reasons.TryGetValue(v.Id,out var reason)) advice.Add(who+" — "+reason);
-                else if(v.Route=="luxury" && !stock.Any(s=>s.Tags.Contains("LUXURY_ITEM")))
-                    advice.Add(who+" — "+T("先准备一件可以安全展示的奢侈品。","Find a luxury item you can safely display."));
-                else if(v.IsGunBuyer && !stock.Any(s=>s.Id==v.Route))
-                    advice.Add(who+" — "+T("先准备对应的枪械许可证。","Get the matching firearms permit first."));
-                else if(v.Tier>0) advice.Add(who+" — "+TierHint(v,merchandiseSlots));
-                else advice.Add(who+" — "+T("用当前库存和格位，暂未找到能兼顾此人的摆法。","No arrangement found for this person with the current stock and space."));
+                if(limits.Count>0) advice.Add(T("限制：","Limits: ")+string.Join(T("、",", "),limits));
+                else if(picked.Length==1 && missing[0].Tier>0) advice.Add(TierHint(missing[0],merchandiseSlots));
+                else advice.Add(T("当前库存、档位或格位无法覆盖其余选择。","Current stock, buyer tiers or space limit the remaining selections."));
             }
-            if(picked.Count(v=>v.IsGunBuyer && result.People.Contains(v.Id))>Math.Max(0,normalSlots))
-                advice.Add(T("今天只有"+Math.Max(0,normalSlots)+"个普通顾客名额，枪械订购者按顺序掷骰，名额用完后面的就不会来。","Only "+Math.Max(0,normalSlots)+" normal customer slot(s) today. Gun orders roll in order and later ones are skipped once the slots are used."));
-            if(result.People.Count>result.Coverage)
-                advice.Add(T("这些人共用部分名额，一次开门最多能兼顾其中"+result.Coverage+"位。","Some visitors share a slot. At most "+result.Coverage+" of these people can respond together."));
-            if(picked.Any(v=>v.Tier>0 && !result.People.Contains(v.Id)))
-            {
-                if(store.GetCurrentStoreAttractiveness()<100) advice.Add(T("先把店铺吸引力提高到100。","Raise shop appeal to 100 first."));
-                else if(!store.skipIntro && day==1 || store.GetShowcaseTypeVisitorCount()==0)
-                    advice.Add(T("当前没有商品展示来客名额。","No merchandise visitor slot is available right now."));
-                else if(day<14 && picked.Any(v=>v.Tier==3)) advice.Add(T("高档商品买家从第14天起才可能来访。","Top-tier merchandise buyers can visit from day 14."));
-            }
-            if(result.Tied) advice.Add(T("几类商品争最后一个名额，实际来客可能不同。","Several goods tie for the last slot, so the visitor may differ."));
+            if(possible.Length>result.Coverage)
+                advice.Add(T("部分买家共用名额，一次最多覆盖 "+result.Coverage+" 位。","Some buyers share slots. At most "+result.Coverage+" can visit per opening."));
+            if(result.Tied) advice.Add(T("最后一个商品名额并列。","The last merchandise slot is tied."));
             if(picked.Any(v=>v.Id=="waterStockpiler" && !result.People.Contains(v.Id)) && day>=14)
             {
                 var pair=(from water in waters from tool in machines where tool.Key.MayTarget(water) && tool.Key.CanTarget(water) select new {water,location=tool.Value}).FirstOrDefault();
                 var target=pair?.water;
                 string editableWater=target==null?null:Planner.DisplayName(target.GetDisplayName(true),target.identifier,T("这瓶水","this water"));
-                if(machines.Count==0) advice.Add(T("展示柜和后仓里没找到你的标签机。暂时不能建议靠改标签招客。","No label maker was found among your goods in the case or storage."));
-                else if(editableWater==null) advice.Add(T("没有找到现在能用标签机改贴“纯水”的水。","No water here can be relabeled as pure."));
-                else advice.Add(T("取用"+pair.location+"里的标签机，查看「"+editableWater+"」。如果能贴上“纯水”，贴好后再查看摆放建议。标签会影响招客，水本身没变纯。","Use the label maker from "+pair.location+" on "+editableWater+". If it lets you choose Pure Water, apply the label and check the plan again. Buyers see the new label. The water itself stays the same."));
+                if(editableWater!=null) advice.Add(T("可用"+pair.location+"的标签机给「"+editableWater+"」改贴纯水标签，再重新规划。",
+                    "Relabel "+editableWater+" as Pure Water with the label maker in "+pair.location+", then recalculate."));
             }
+            if(apply)
+            {
+                if(add.Count==0 && remove.Count==0)
+                    stockingLog=T("自动上架：本次没有搬动物品。","Automatic stocking made no moves.");
+                else
+                {
+                    var positions=new Dictionary<Stock,int[]>();
+                    if(!Planner.Fits(result.Items,width,height,cells,positions))
+                        return T("没有找到可执行的摆法，未搬动物品。","No executable placement was found. No items were moved.");
+                    var moves=add.Select(item=>new ShowcaseTransfers.Move(gameItems[item],grid,transforms[positions[item]]))
+                        .Concat(remove.OrderByDescending(item=>item.Area).Select(item=>new ShowcaseTransfers.Move(gameItems[item],storage))).ToList();
+                    if(!ShowcaseTransfers.TryApply(moves,out bool restored))
+                        return restored?T("自动上架停止：展示柜或后舱没有可用位置，或游戏拒绝了搬运。已恢复原位。",
+                            "Stocking stopped because no legal transfer was available. Items were restored."):
+                            T("自动上架停止，部分物品未能恢复原位。请检查展示柜、后舱和游戏日志。",
+                            "Stocking stopped and some items could not be restored. Check the inventories and game log.");
+                    var log=new List<string>{T("自动上架完成。","Stocking complete.")};
+                    if(add.Count>0) log.Add(T("已上架：","Stocked: ")+MoveList(add));
+                    if(remove.Count>0) log.Add(T("已退回后舱：","Returned to storage: ")+MoveList(remove));
+                    stockingLog=string.Join("\n",log);
+                    try { ClienteleUIManager.Instance.RefreshUI(); }
+                    catch(Exception ex) { Debug.LogException(ex); }
+                }
+            }
+            if(stockingLog!=null) advice.Insert(0,stockingLog);
             return string.Join("\n",advice);
         }
     }
