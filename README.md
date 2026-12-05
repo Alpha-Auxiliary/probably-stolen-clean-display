@@ -42,6 +42,4 @@ dotnet build .\CleanDisplay.csproj -c Release "-p:GameDir=$gameDir"
 dotnet run --project .\PlannerChecks\PlannerChecks.csproj -c Release
 ```
 
-开发时可用 `Publish-Dev.ps1` 热更新。首次退出游戏后执行 `./Publish-Dev.ps1 -Install -GameDir $gameDir`；改动规划器后，游戏运行时执行 `./Publish-Dev.ps1 -GameDir $gameDir`。热重载会清除当前勾选和折叠状态；加载器、清单或游戏依赖变更仍需重装并重启。恢复普通版时，请用正常 Release 构建覆盖开发版，移除游戏根目录的 `CleanDisplayDev.txt`。
-
 遇到问题时，可在 GitHub Issues 附上游戏 Build、Mod 版本和复现步骤。原生接口参考：[Probably Stolen Modding](https://github.com/dragonpan2/probably-stolen-modding)。

@@ -15,11 +15,7 @@ namespace CleanDisplay
             if (host != null) return;
             host = new UnityEngine.GameObject("CleanDisplay Planner");
             UnityEngine.Object.DontDestroyOnLoad(host);
-#if CLEAN_DISPLAY_DEV_HOST
-            host.AddComponent<DevReloadHost>().Initialize(log);
-#else
             host.AddComponent<PlannerPanel>();
-#endif
             log?.Log("CleanDisplay planner loaded.");
         }
 

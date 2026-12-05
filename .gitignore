@@ -2,3 +2,8 @@ bin/
 obj/
 .vs/
 *.user
+
+# Local-only tools
+/DevReloadHost.cs
+/Publish-Dev.ps1
+/CleanDisplayDev.txt
