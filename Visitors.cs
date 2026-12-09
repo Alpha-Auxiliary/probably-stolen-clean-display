@@ -74,6 +74,9 @@ namespace CleanDisplay
         public int PoolSize=>Tier>0?All.Count(v=>v.Route==Route && v.Tier==Tier):1;
         public bool Uses(string type)=>Route==type || Route=="WEAPON" && (type=="ARMOR" || type=="AMMUNITION")
             || Route=="MATERIAL" && (type=="TOOL" || type=="MODULE");
+        internal bool UsesStock(Stock item)=>item.Tags.Any(tag=>Uses(tag) ||
+            (Route=="WATER" && tag=="WATER_RATION") || (Route=="MATERIAL" && tag=="ENERGY_CELL")) ||
+            (Route=="WATER" && item.WaterVotes.Length>0);
     }
 
     public sealed class InvitationState
@@ -88,11 +91,25 @@ namespace CleanDisplay
         static int LampChance(string id,int count,int rep)=>count==0?0:
             Math.Min(95,Math.Max(0,count*(id=="foodThief"?30:id=="pettyThief"?20:10)+rep/2));
 
+        static bool RelevantTo(Stock item,Visitor[] selected)
+        {
+            if(item.Displayed) return true;
+            foreach(var v in selected)
+            {
+                if(v.Tier>0 && v.UsesStock(item)) return true;
+                if(v.Route=="luxury" && item.Tags!=null && item.Tags.Contains("LUXURY_ITEM")) return true;
+                if(v.Route=="certificate" && item.Certificate) return true;
+                if(v.Tier==0 && v.Route!="luxury" && v.Route!="certificate" && item.Id==v.Route) return true;
+            }
+            return false;
+        }
+
         public static Layout Plan(List<Stock> stock,IEnumerable<string> ids,InvitationState state,
             int slots,int day,int appeal,bool intro,int width,int height,bool[,] cells=null,int normalSlots=int.MaxValue)
         {
             var requested=new HashSet<string>(ids);
             var selected=Visitor.All.Where(v=>requested.Contains(v.Id)).ToArray();
+            var candidates=stock.Where(item=>RelevantTo(item,selected)).ToList();
             void Score(Layout layout)
             {
                 layout.Coverage=layout.Matches=layout.Partial=layout.Gap=0;
@@ -146,7 +163,7 @@ namespace CleanDisplay
                 layout.Matches=layout.People.Count-Math.Max(0,ordinary-Math.Max(0,normalSlots));
                 layout.Moves+=layout.LampChanges.Count;
             }
-            return Planner.Search(stock,slots,day,appeal,intro,Empty,Empty,width,height,cells,Score);
+            return Planner.Search(candidates,slots,day,appeal,intro,Empty,Empty,width,height,cells,Score);
         }
     }
 }

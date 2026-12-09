@@ -3,7 +3,17 @@ obj/
 .vs/
 *.user
 
-# Local-only tools
+# Local-only dev & debug tools
 /DevReloadHost.cs
+/DevModEntry.cs
+/Directory.Build.targets
 /Publish-Dev.ps1
 /CleanDisplayDev.txt
+/*-Dev.ps1
+/*-Debug.ps1
+/Dev*.cs
+/Debug*.cs
+/dev-tools/
+/debug/
+/shots/
+*.log
